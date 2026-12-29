@@ -27,6 +27,7 @@ Base references:
 - Boneman system translation is local-only and does not fall back to Telegram, Swiftgram's Google wrapper, or another translation API.
 - Translation settings expose Apple's backend only where the required iOS 18 API is available.
 - Merged Swiftgram 13.5.1, whose history was rewritten since 12.9.2, and carried the Boneman changes over. Swiftgram's new translation backend (`Swiftgram/SGTranslate`) falls back to Google when Apple Translation fails; this fork reports the failure instead.
+- The app tells Telegram which Apple push server its tokens belong to from the `aps-environment` in its own provisioning profile. Release builds signed for development used to claim the production server, which does not know their sandbox tokens.
 - Swiftgram updates flow through a clean tracking branch and review PR instead of modifying the maintained branch directly.
 
 ### Security

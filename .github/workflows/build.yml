@@ -220,7 +220,11 @@ jobs:
             test \
             --configurationPath="${ci_configuration}" \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --target=//Swiftgram/BonemanTranslation:BonemanTranslationTests
+            --target=//Swiftgram/BonemanTranslation:BonemanTranslationTests \
+            --target=//Swiftgram/BonemanPushEnvironment:BonemanPushEnvironmentTests
+
+          push_test_log="bazel-testlogs/Swiftgram/BonemanPushEnvironment/BonemanPushEnvironmentTests/test.log"
+          grep -Eq 'Executed 3 tests, with 0 failures' "${push_test_log}"
 
           test_log="bazel-testlogs/Swiftgram/BonemanTranslation/BonemanTranslationTests/test.log"
           test -s "${test_log}"

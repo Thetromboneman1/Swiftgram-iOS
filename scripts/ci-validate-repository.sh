@@ -254,7 +254,7 @@ fingerprints = [
     for line in Path(".gitleaksignore").read_text(encoding="utf-8").splitlines()
     if line and not line.startswith("#")
 ]
-if len(fingerprints) != 1065 or len(set(fingerprints)) != len(fingerprints):
+if len(fingerprints) != 1197 or len(set(fingerprints)) != len(fingerprints):
     raise SystemExit("repository-policy: Gitleaks baseline count or uniqueness changed without review")
 if any(not re.fullmatch(r"[^:]+:[^:]+:[0-9]+", value) for value in fingerprints):
     raise SystemExit("repository-policy: Gitleaks baseline must contain exact file:rule:line fingerprints")
@@ -262,7 +262,7 @@ prefix_counts = {
     prefix: sum(value.startswith(prefix) for value in fingerprints)
     for prefix in ("third-party/", "submodules/", "build-system/")
 }
-if prefix_counts != {"third-party/": 1044, "submodules/": 17, "build-system/": 4}:
+if prefix_counts != {"third-party/": 1102, "submodules/": 18, "build-system/": 77}:
     raise SystemExit("repository-policy: Gitleaks baseline escaped its reviewed upstream path groups")
 if any(value.startswith("build-input/") for value in fingerprints):
     raise SystemExit("repository-policy: generated build-input must never be baselined")
@@ -301,6 +301,7 @@ for required in (
     "trusted_validator_ref:",
     "../scripts/ci-validate-repository.sh",
     "--target=//Swiftgram/BonemanTranslation:BonemanTranslationTests",
+    "--target=//Swiftgram/BonemanPushEnvironment:BonemanPushEnvironmentTests",
     "jq '. + {sg_config: \"\"}'",
     "Boneman Translation XCTest execution confirmed",
     "persist-credentials: false",

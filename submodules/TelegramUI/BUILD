@@ -18,6 +18,7 @@ sgdeps = [
     "//Swiftgram/SGActionRequestHandlerSanitizer:SGActionRequestHandlerSanitizer",
     "//Swiftgram/Wrap:Wrap",
     "//Swiftgram/SGDeviceToken:SGDeviceToken",
+    "//Swiftgram/BonemanPushEnvironment:BonemanPushEnvironment",
     "//Swiftgram/SGDebugUI:SGDebugUI",
     "//Swiftgram/SGInputToolbar:SGInputToolbar",
     "//Swiftgram/SGIAP:SGIAP",
