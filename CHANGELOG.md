@@ -6,7 +6,7 @@ All notable Boneman-specific changes are recorded here. Swiftgram and Telegram k
 
 Base references:
 
-- Swiftgram `cf8b23beaaac4126a396337ac2d5be13f9f76b66`
+- Swiftgram `ce4d535ae715c7c700b109d4f44d0cf528c10276` (13.5.1; previously `cf8b23beaaac4126a396337ac2d5be13f9f76b66`, 12.9.2)
 - Telegram comparison `6ad963e5b62d354da79040f388ae2b9132fb17b8`
 
 ### Added
@@ -26,6 +26,7 @@ Base references:
 
 - Boneman system translation is local-only and does not fall back to Telegram, Swiftgram's Google wrapper, or another translation API.
 - Translation settings expose Apple's backend only where the required iOS 18 API is available.
+- Merged Swiftgram 13.5.1, whose history was rewritten since 12.9.2, and carried the Boneman changes over. Swiftgram's new translation backend (`Swiftgram/SGTranslate`) falls back to Google when Apple Translation fails; this fork reports the failure instead.
 - Swiftgram updates flow through a clean tracking branch and review PR instead of modifying the maintained branch directly.
 
 ### Security

@@ -11,7 +11,7 @@ swift_library(
     module_name = "SGSettingsUI",
     srcs = glob([
 		"Sources/**/*.swift",
-    ]),
+    ]) + ["//Swiftgram/SGChatListSimpleSettingsSignal:SGSimpleSettingsBoolSignal"],
     copts = [
         "-warnings-as-errors",
     ],
@@ -24,7 +24,6 @@ swift_library(
         "//Swiftgram/SGAPIToken:SGAPIToken",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/Display:Display",
-        "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/MtProtoKit:MtProtoKit",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
@@ -35,6 +34,9 @@ swift_library(
         "//submodules/AccountContext:AccountContext",
         "//submodules/AppBundle:AppBundle",
         "//submodules/TelegramUI/Components/Settings/PeerNameColorScreen",
+        "//submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/TelegramUI/Components/News/NewsFeedSupport",
         "//submodules/UndoUI:UndoUI",
     ],
     visibility = [

@@ -35,6 +35,9 @@ public struct ChatMessageBubbleContentProperties {
     public let avatarOffset: CGFloat?
     public let isDetached: Bool
     public let wantsReactionsOutside: Bool
+    /// One colour to paint the whole bubble in, instead of the theme's bubble background
+    /// (`ChatMessageBubbleBackdrop.solidFill`): a message widget in a bubble with a gradient, sdk-v1 §5.1.
+    public let bubbleFill: UIColor?
 
     public init(
         hidesSimpleAuthorHeader: Bool,
@@ -46,7 +49,8 @@ public struct ChatMessageBubbleContentProperties {
         hidesHeaders: Bool = false,
         avatarOffset: CGFloat? = nil,
         isDetached: Bool = false,
-        wantsReactionsOutside: Bool = false
+        wantsReactionsOutside: Bool = false,
+        bubbleFill: UIColor? = nil
     ) {
         self.hidesSimpleAuthorHeader = hidesSimpleAuthorHeader
         self.headerSpacing = headerSpacing
@@ -58,6 +62,7 @@ public struct ChatMessageBubbleContentProperties {
         self.avatarOffset = avatarOffset
         self.isDetached = isDetached
         self.wantsReactionsOutside = wantsReactionsOutside
+        self.bubbleFill = bubbleFill
     }
 }
 
@@ -158,6 +163,7 @@ public struct ChatMessageBubbleContentTapAction {
         case timecode(Double, String)
         case tooltip(String, ASDisplayNode?, CGRect?)
         case bankCard(String)
+        case tonAddress(String)
         case ignore
         case openPollResults(Data)
         case copy(String)
@@ -194,8 +200,10 @@ public final class ChatMessageBubbleContentItem {
     public let attributes: ChatMessageEntryAttributes
     public let isItemPinned: Bool
     public let isItemEdited: Bool
+    /// The item's style (`ChatMessageItem.bubbleStyle`): content nodes read it rather than deciding again.
+    public let bubbleStyle: ChatMessageBubbleStyle
     
-    public init(context: AccountContext, controllerInteraction: ChatControllerInteraction, message: EngineRawMessage, topMessage: EngineRawMessage, content: ChatMessageItemContent, read: Bool, chatLocation: ChatLocation, presentationData: ChatPresentationData, associatedData: ChatMessageItemAssociatedData, attributes: ChatMessageEntryAttributes, isItemPinned: Bool, isItemEdited: Bool) {
+    public init(context: AccountContext, controllerInteraction: ChatControllerInteraction, message: EngineRawMessage, topMessage: EngineRawMessage, content: ChatMessageItemContent, read: Bool, chatLocation: ChatLocation, presentationData: ChatPresentationData, associatedData: ChatMessageItemAssociatedData, attributes: ChatMessageEntryAttributes, isItemPinned: Bool, isItemEdited: Bool, bubbleStyle: ChatMessageBubbleStyle = .bubble) {
         self.context = context
         self.controllerInteraction = controllerInteraction
         self.message = message
@@ -208,6 +216,7 @@ public final class ChatMessageBubbleContentItem {
         self.attributes = attributes
         self.isItemPinned = isItemPinned
         self.isItemEdited = isItemEdited
+        self.bubbleStyle = bubbleStyle
     }
 }
 
@@ -229,12 +238,24 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     public var updateIsTextSelectionActive: ((Bool) -> Void)?
     public var requestInlineUpdate: (() -> Void)?
     public var requestFullUpdate: ((ControlledTransition?) -> Void)?
+    /// Performs a message-button action on behalf of a content node. Wired by
+    /// `ChatMessageBubbleItemNode`, which owns `performMessageButtonAction` — a content node cannot
+    /// reach its item view directly, and the dispatch is not on `ControllerInteraction`.
+    public var performRichTextButtonAction: ((ReplyMarkupButton, Promise<Bool>) -> Void)?
+    /// Fires when a downloaded `.document` row in a rich message is tapped, with that exact file.
+    public var openRichTextDocument: ((TelegramMediaFile) -> Void)?
+    /// A secondary click the content took itself (a message widget's, whose touches are its own), at its point in the
+    /// content node: the bubble opens the message's menu as for a secondary click of its own. Wired by
+    /// `ChatMessageBubbleItemNode`.
+    public var secondaryTap: ((CGPoint) -> Void)?
     
     open var disablesClipping: Bool {
         return false
     }
     
+
     required public override init() {
+
         super.init()
     }
     
@@ -268,6 +289,22 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
         return nil
     }
 
+    /// Rects, in this node's own coordinate space, that the host bubble should tear out of its
+    /// background — so that content this node cannot render sits in a gap rather than on top of a
+    /// bubble. Read after this node's apply closure has run.
+    ///
+    /// Plural because one message can hold two runs of unsupported blocks separated by supported
+    /// content: a run collapses to one pill, but two runs stay two pills.
+    open func unsupportedContentAreas() -> [CGRect] {
+        return []
+    }
+    
+    /// Without bubbles: what this node shows, in its own coordinates, for the card a pressed message lifts on (spec 5.9,
+    /// 6.9). From frames the node already laid out; the default is the whole node as a block.
+    open func bubblelessLiftParts() -> [ChatMessageBubblelessLiftPart] {
+        return [.block(self.bounds)]
+    }
+
     open func updateHiddenMedia(_ media: [EngineRawMedia]?) -> Bool {
         return false
     }
@@ -285,6 +322,29 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     open func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
         return ChatMessageBubbleContentTapAction(content: .none)
     }
+
+    /// Whether a horizontal drag starting at `point` (in the content node) is the content's own, so the bubble's swipe to
+    /// reply leaves it alone. Asked when the swipe's touch begins.
+    open func claimsHorizontalDrag(at point: CGPoint) -> Bool {
+        return false
+    }
+
+    /// Whether `point` (in the content node) is on a spoiler its text still conceals, whose tap the text's own recognizer
+    /// takes to reveal it. A host that handles the bubble's gestures (the News feed) leaves such a tap to the bubble.
+    open func hasConcealedSpoiler(at point: CGPoint) -> Bool {
+        return false
+    }
+
+    /// The edge of the bubble that stays put on screen when the content's next height change lands (a message widget's
+    /// resize anchor), or nil for the list's own placement.
+    open var resizeAnchor: ListViewItemResizeAnchor? {
+        return nil
+    }
+
+    /// While this content's streamed text is still arriving or being revealed (`ChatMessageItemView.isStreamingContent`).
+    open var isStreamingContent: Bool {
+        return false
+    }
     
     open func updateTouchesAtPoint(_ point: CGPoint?) {
     }
@@ -299,15 +359,14 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     open func updateIsExtractedToContextPreview(_ value: Bool) {
     }
 
+    /// Clears this node's text selection, if it has one: another content node of the bubble began one (a bubble shows one
+    /// selection at a time).
+    open func resignTextSelection() {
+    }
+
     open func updateAbsoluteRect(_ rect: CGRect, within containerSize: CGSize) {
     }
 
-    open func applyAbsoluteOffset(value: CGPoint, animationCurve: ContainedViewLayoutTransitionCurve, duration: Double) {
-    }
-
-    open func applyAbsoluteOffsetSpring(value: CGFloat, duration: Double, damping: CGFloat) {
-    }
-    
     open func unreadMessageRangeUpdated() {
     }
     

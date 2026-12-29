@@ -58,6 +58,7 @@ public final class ReplyAccessoryPanelNode: AccessoryPanelNode {
         
         self.closeButton = HighlightableButtonNode()
         self.closeButton.accessibilityLabel = strings.VoiceOver_DiscardPreparedContent
+        self.closeButton.accessibilityTraits = [.button]
         self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
         self.closeButton.setImage(PresentationResourcesChat.chatInputPanelCloseIconImage(theme), for: [])
         self.closeButton.displaysAsynchronously = false
@@ -175,11 +176,7 @@ public final class ReplyAccessoryPanelNode: AccessoryPanelNode {
                     }
                 } else {
                     let textColor = isMedia ? strongSelf.theme.chat.inputPanel.secondaryTextColor : strongSelf.theme.chat.inputPanel.primaryTextColor
-                    let mutablePreviewText = NSMutableAttributedString(attributedString: previewText)
-                    mutablePreviewText.addAttributes([
-                        .font: textFont,
-                        .foregroundColor: textColor
-                    ], range: NSRange(location: 0, length: mutablePreviewText.length))
+                    let mutablePreviewText = styleInstantPagePreview(previewText, font: textFont, italicFont: Font.italic(textFont.pointSize), textColor: textColor)
                     messageText = renderInstantPagePreviewIcons(mutablePreviewText, font: textFont, textColor: textColor)
                 }
                 
@@ -333,7 +330,7 @@ public final class ReplyAccessoryPanelNode: AccessoryPanelNode {
                 } else {
                     headerString = strongSelf.strings.Chat_ReplyPanel_AccessibilityReplyToMessage
                 }
-                strongSelf.actionArea.accessibilityLabel = "\(headerString).\n\(text)"
+                strongSelf.actionArea.accessibilityLabel = "\(headerString).\n\(instantPagePreviewPlainText(previewText))"
                 
                 if let applyImage = applyImage {
                     applyImage()

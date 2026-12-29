@@ -45,8 +45,7 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             return nil
         },
         existingMessageTags: MessageTags.all,
-        messageTagsWithSummary: [.unseenPersonalMessage, .pinned, .video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file, .unseenReaction, .unseenPollVote],
-        messageTagsWithThreadSummary: [.unseenPersonalMessage, .unseenReaction, .unseenPollVote],
+        messageTagsWithSummary: [.pinned, .video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file],
         existingGlobalMessageTags: GlobalMessageTags.all,
         peerNamespacesRequiringMessageTextIndex: [Namespaces.Peer.SecretChat],
         peerSummaryCounterTags: { peer, isContact in
@@ -61,7 +60,13 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             } else if let _ = peer as? TelegramGroup {
                 return .group
             } else if let _ = peer as? TelegramSecretChat {
-                return .nonContact
+                // isContact is resolved through the associated cloud user, matching what
+                // ChatListFilterPredicate does, so a folder counts the chats it actually shows.
+                if isContact {
+                    return .contact
+                } else {
+                    return .nonContact
+                }
             } else if let channel = peer as? TelegramChannel {
                 switch channel.info {
                 case .broadcast:
@@ -132,10 +137,12 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
                 }
             }
             var previousRichText: RichTextMessageAttribute?
+            var previousEphemeralReplacement: EphemeralReplacementMessageAttribute?
             for attribute in previous {
                 if let attribute = attribute as? RichTextMessageAttribute {
                     previousRichText = attribute
-                    break
+                } else if let attribute = attribute as? EphemeralReplacementMessageAttribute {
+                    previousEphemeralReplacement = attribute
                 }
             }
             
@@ -175,6 +182,9 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
                         break
                     }
                 }
+            }
+            if let previousEphemeralReplacement, !updated.contains(where: { $0 is EphemeralReplacementMessageAttribute }) {
+                updated.append(previousEphemeralReplacement)
             }
         },
         decodeMessageThreadInfo: { entry in
@@ -265,7 +275,33 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             
             return result
         },
-        displaySavedMessagesAsTopicListPreferencesKey: PreferencesKeys.displaySavedChatsAsTopics()
+        displaySavedMessagesAsTopicListPreferencesKey: PreferencesKeys.displaySavedChatsAsTopics(),
+        messageCounterNamespace: Namespaces.Message.Cloud,
+        messageCounterKinds: messageCounterKinds,
+        // The unseen mention, reaction and poll vote tags, by the raw bits they had (the conversion's input; the bits are
+        // retired).
+        legacyMessageCounterTags: [.mention: MessageTags(rawValue: 1 << 5), .reaction: MessageTags(rawValue: 1 << 11), .pollVote: MessageTags(rawValue: 1 << 15)],
+        messageCounterKeptKinds: { peerId, peer, threadId in
+            return MessageCounterKind(messageCounterKeptKinds(peerId: peerId, peer: peer, threadId: threadId))
+        },
+        // A read here the server has not acknowledged: a stored copy that counts its message again is kept out (plan 5).
+        messageCounterPendingReads: [.consumeUnseenPersonalMessage: .mention, .readReactionOrPollVote: [.reaction, .pollVote]],
+        // ... and is stored as the read left the message (batch 5).
+        messageCounterKeptOutVersion: { kinds, attributes, media in
+            return messageCounterKeptOutVersion(kinds: kinds, attributes: attributes, media: media)
+        },
+        // Every cloud chat keeps a history anchor (the no-hidden-gap design, `State/HistoryAnchors.swift`).
+        messageHistoryAnchoredNamespaces: [
+            Namespaces.Peer.CloudUser: [Namespaces.Message.Cloud],
+            Namespaces.Peer.CloudGroup: [Namespaces.Message.Cloud],
+            Namespaces.Peer.CloudChannel: [Namespaces.Message.Cloud]
+        ],
+        initialMessageHistoryAnchor: { transaction, peerId, namespace in
+            return initialMessageHistoryAnchor(transaction: transaction, peerId: peerId, namespace: namespace)
+        },
+        storedMessageHistoryAnchor: { transaction, peerId, _, anchor in
+            return storedMessageHistoryAnchor(transaction: transaction, peerId: peerId, anchor: anchor)
+        }
     )
 }()
 

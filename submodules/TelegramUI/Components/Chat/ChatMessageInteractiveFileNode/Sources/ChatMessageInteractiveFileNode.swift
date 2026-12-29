@@ -1,4 +1,3 @@
-import SGSimpleSettings
 import Foundation
 import UIKit
 import AsyncDisplayKit
@@ -21,8 +20,8 @@ import ComponentFlow
 import AudioTranscriptionButtonComponent
 import AudioWaveformComponent
 import ShimmerEffect
-import ConvertOpusToAAC
-import LocalAudioTranscription
+import ChatMessageLocalTranscription
+import ChatInputDictationEngine
 import TextSelectionNode
 import AudioTranscriptionPendingIndicatorComponent
 import UndoUI
@@ -36,6 +35,8 @@ import AnimatedCountLabelNode
 import AudioWaveform
 import DeviceProximity
 import ShimmeringLinkNode
+import StaticGlassBackground
+import ChatInputDictation
 
 private struct FetchControls {
     let fetch: (Bool) -> Void
@@ -66,6 +67,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         public let layoutConstants: ChatMessageItemLayoutConstants
         public let constrainedSize: CGSize
         public let controllerInteraction: ChatControllerInteraction
+        /// The style of the message the file belongs to: without a bubble a file sits on the text column.
+        public let bubbleStyle: ChatMessageBubbleStyle
         
         public init(
             context: AccountContext,
@@ -89,7 +92,8 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             isAttachedContentBlock: Bool,
             layoutConstants: ChatMessageItemLayoutConstants,
             constrainedSize: CGSize,
-            controllerInteraction: ChatControllerInteraction
+            controllerInteraction: ChatControllerInteraction,
+            bubbleStyle: ChatMessageBubbleStyle = .bubble
         ) {
             self.context = context
             self.presentationData = presentationData
@@ -113,6 +117,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             self.layoutConstants = layoutConstants
             self.constrainedSize = constrainedSize
             self.controllerInteraction = controllerInteraction
+            self.bubbleStyle = bubbleStyle
         }
     }
     
@@ -130,9 +135,17 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     
     public var audioTranscriptionButton: ComponentHostView<Empty>?
     private var transcriptionPendingIndicator: ComponentHostView<Empty>?
+    /// The on-device transcription's model download for this message (`LocalMessageTranscription`), shown as
+    /// "Downloading… N%" in place of the text until there is some.
+    private var transcriptionDownloadProgress: Double?
+    private var transcriptionDownloadMessageId: EngineMessage.Id?
+    private var transcriptionDownloadDisposable: Disposable?
     public let textNode: TextNode
     public let textClippingNode: ASDisplayNode
     private var textSelectionNode: TextSelectionNode?
+    /// Where the selection's knobs are drawn: over `textClippingNode`, not in it. The clipping node clips to the
+    /// caption, and a knob's ball stands above its first line and below its last.
+    private var textSelectionKnobSurface: UIView?
     
     public var updateIsTextSelectionActive: ((Bool) -> Void)?
     
@@ -162,9 +175,26 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     self.stopTimer()
                 }
                 self.updateStatus(animated: true)
+                self.updateWordHighlight()
             }
         }
     }
+
+    /// An on-device transcription's words, highlighted while the message plays: the text as last laid out, with what
+    /// recoloring it needs (same font and width, so the size never changes).
+    private struct WordHighlight {
+        let timings: TranscriptionWordTimings
+        let ranges: [NSRange]
+        let string: String
+        let font: UIFont
+        let color: UIColor
+        let accentColor: UIColor
+        let width: CGFloat
+    }
+    private var wordHighlight: WordHighlight?
+    /// What the text node shows now; nil: the plain text.
+    private var wordHighlightPosition: (current: Int?, spoken: Int)?
+    private var wordHighlightTimer: SwiftSignalKit.Timer?
     
     private var inputAudioLevel: CGFloat = 0.0
     private var currentAudioLevel: CGFloat = 0.0
@@ -197,6 +227,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var presentationData: ChatPresentationData?
     private var file: TelegramMediaFile?
     private var progressFrame: CGRect?
+    // Bubble mode off: an incoming file's control is a glass circle (an image of it) tinted with the control's colour,
+    // under its glyph.
+    private var statusGlassView: StaticGlassBackgroundView?
     private var streamingCacheStatusFrame: CGRect?
     private var fileIconImage: UIImage?
     private var viewOnceIconImage: UIImage?
@@ -204,6 +237,12 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     public var audioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState = .collapsed
     public var forcedAudioTranscriptionText: TranscribedText?
     private var transcribeDisposable: Disposable?
+    /// The size the preview was drawn for without bubbles (a 44pt row icon), so that it is drawn as master draws it again
+    /// once bubbles come back.
+    private var drawnCompactThumbnailSize: CGSize?
+    /// Redraws the preview for a new size off the main queue; made on the first redraw (never with bubbles).
+    private var compactThumbnailRedrawDisposable: MetaDisposable?
+    
     public var hasExpandedAudioTranscription: Bool {
         if case .expanded = audioTranscriptionState {
             return true
@@ -273,12 +312,32 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         self.addSubnode(self.statusContainerNode)
     }
     
+    private func observeTranscriptionDownload(messageId: EngineMessage.Id) {
+        guard self.transcriptionDownloadMessageId != messageId else {
+            return
+        }
+        self.transcriptionDownloadMessageId = messageId
+        self.transcriptionDownloadProgress = nil
+        self.transcriptionDownloadDisposable?.dispose()
+        self.transcriptionDownloadDisposable = (LocalMessageTranscription.shared.downloadProgress(messageId: messageId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] progress in
+            guard let self, self.transcriptionDownloadProgress != progress else {
+                return
+            }
+            self.transcriptionDownloadProgress = progress
+            self.requestUpdateLayout(true)
+        })
+    }
+
     deinit {
         self.statusDisposable.dispose()
         self.playbackStatusDisposable.dispose()
+        self.wordHighlightTimer?.invalidate()
         self.fetchDisposable.dispose()
         self.audioLevelEventsDisposable.dispose()
         self.transcribeDisposable?.dispose()
+        self.transcriptionDownloadDisposable?.dispose()
+        self.compactThumbnailRedrawDisposable?.dispose()
     }
     
     override public func didLoad() {
@@ -348,54 +407,75 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
     }
     
-    private func transcribe() {
-        guard let arguments = self.arguments, let context = self.context, let message = self.message else {
-            return
+    /// Whether the server's transcription may be used now: Premium and group boosts always; without them the free
+    /// trial, else nothing. When it may not, this shows why (the cooldown note, or the Premium offer) and answers false.
+    private func serverTranscriptionAllowed() -> Bool {
+        guard let arguments = self.arguments, let context = self.context else {
+            return false
         }
-        
-        if /*!context.isPremium,*/ case .inProgress = self.audioTranscriptionState {
-            return
+        // MARK: Swiftgram
+        guard LocalMessageTranscription.sgAllowsServer(context: context, messageId: arguments.message.id) else {
+            return false
         }
-        
+        //
+        if arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost {
+            return true
+        }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-        
-        let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
-        // MARK: Swiftgram
-        if transcriptionText == nil && false {
-            if premiumConfiguration.audioTransciptionTrialCount > 0 {
-                if !arguments.associatedData.isPremium {
-                    if self.presentAudioTranscriptionTooltip(finished: false) {
-                        return
-                    }
-                }
-            } else {
-                guard arguments.associatedData.isPremium else {
-                    if self.hapticFeedback == nil {
-                        self.hapticFeedback = HapticFeedback()
-                    }
-                    self.hapticFeedback?.impact(.medium)
-                    
-                    let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
-                        if case .undo = action {
-                            var replaceImpl: ((ViewController) -> Void)?
-                            let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
-                                let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
-                                replaceImpl?(controller)
-                            }, dismissed: nil)
-                            replaceImpl = { [weak controller] c in
-                                controller?.replace(with: c)
-                            }
-                            arguments.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
-                            
-                            let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: context.sharedContext.accountManager).startStandalone()
-                        }
-                        return false })
-                    arguments.controllerInteraction.presentControllerInCurrent(tipController, nil)
-                    return
+        if premiumConfiguration.audioTransciptionTrialCount > 0 {
+            if !arguments.associatedData.isPremium {
+                if self.presentAudioTranscriptionTooltip(finished: false) {
+                    return false
                 }
             }
+        } else {
+            guard arguments.associatedData.isPremium else {
+                if self.hapticFeedback == nil {
+                    self.hapticFeedback = HapticFeedback()
+                }
+                self.hapticFeedback?.impact(.medium)
+                
+                let tipController = UndoOverlayController(presentationData: presentationData, content: .universal(animation: "anim_voiceToText", scale: 0.065, colors: [:], title: nil, text: presentationData.strings.Message_AudioTranscription_SubscribeToPremium, customUndoText: presentationData.strings.Message_AudioTranscription_SubscribeToPremiumAction, timeout: nil), elevatedLayout: false, position: .top, animateInAsReplacement: false, action: { action in
+                    if case .undo = action {
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = context.sharedContext.makePremiumDemoController(context: context, subject: .voiceToText, forceDark: false, action: {
+                            let controller = context.sharedContext.makePremiumIntroController(context: context, source: .settings, forceDark: false, dismissed: nil)
+                            replaceImpl?(controller)
+                        }, dismissed: nil)
+                        replaceImpl = { [weak controller] c in
+                            controller?.replace(with: c)
+                        }
+                        arguments.controllerInteraction.navigationController()?.pushViewController(controller, animated: true)
+                        
+                        let _ = ApplicationSpecificNotice.incrementAudioTranscriptionSuggestion(accountManager: context.sharedContext.accountManager).startStandalone()
+                    }
+                    return false })
+                arguments.controllerInteraction.presentControllerInCurrent(tipController, nil)
+                return false
+            }
         }
+        return true
+    }
+
+    private func transcribe() {
+        guard self.arguments != nil, let context = self.context, let message = self.message, LocalMessageTranscription.isTranscribable(message.id) /* MARK: Swiftgram */ else {
+            return
+        }
+        
+        if case .inProgress = self.audioTranscriptionState { // MARK: Swiftgram
+            return
+        }
+        
+        // MARK: Swiftgram
+        let sgTranscribesOnDevice = LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId)
+        if !sgTranscribesOnDevice, !LocalMessageTranscription.sgAllowsServer(context: context, messageId: message.id), self.forcedAudioTranscriptionText == nil, transcribedText(message: EngineMessage(message)) == nil, let arguments = self.arguments {
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let tipController = UndoOverlayController(presentationData: presentationData, content: .info(title: nil, text: presentationData.strings.Message_AudioTranscription_ErrorOnDevice, timeout: nil, customUndoText: nil), position: .top, action: { _ in return false })
+            arguments.controllerInteraction.presentControllerInCurrent(tipController, nil)
+            return
+        }
+        //
         
         var shouldBeginTranscription = false
         var shouldExpandNow = false
@@ -411,72 +491,41 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 } else {
                     shouldBeginTranscription = true
                 }
+                // Made the other way than the switch says now: made anew the new way (the guide of 2026-11-24, §8.3). Asked
+                // only when nothing starts anyway (the server's question shows Premium's tooltip).
+                if !shouldBeginTranscription, LocalMessageTranscription.makesAnew(EngineMessage(message), context: context, serverAllowed: self.serverTranscriptionAllowed()) {
+                    shouldBeginTranscription = true
+                }
             } else {
                 shouldBeginTranscription = true
             }
         }
         
         if shouldBeginTranscription {
-            if self.transcribeDisposable == nil {
+            if self.transcribeDisposable == nil && (sgTranscribesOnDevice || self.serverTranscriptionAllowed()) { // MARK: Swiftgram
                 self.audioTranscriptionState = .inProgress
                 self.requestUpdateLayout(true)
                 
-                if context.sharedContext.immediateExperimentalUISettings.localTranscription || !arguments.associatedData.isPremium || SGSimpleSettings.shared.transcriptionBackend == SGSimpleSettings.TranscriptionBackend.apple.rawValue {
-                    let appLocale = presentationData.strings.baseLanguageCode
-                    
-                    let signal: Signal<LocallyTranscribedAudio?, NoError> = context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: message.id))
-                    |> mapToSignal { message -> Signal<String?, NoError> in
-                        guard let message = message else {
-                            return .single(nil)
-                        }
-                        guard let file = message.media.first(where: { $0 is TelegramMediaFile }) as? TelegramMediaFile else {
-                            return .single(nil)
-                        }
-                        return context.engine.resources.data(id: EngineMediaResource.Id(file.resource.id))
-                        |> take(1)
-                        |> mapToSignal { data -> Signal<String?, NoError> in
-                            if !data.isComplete {
-                                return .single(nil)
-                            }
-                            return .single(data.path)
-                        }
-                    }
-                    |> mapToSignal { result -> Signal<String?, NoError> in
-                        guard let result = result else {
-                            return .single(nil)
-                        }
-                        return convertOpusToAAC(sourcePath: result, allocateTempFile: {
-                            return EngineTempBox.shared.tempFile(fileName: "audio.m4a").path
-                        })
-                    }
-                    |> mapToSignal { result -> Signal<LocallyTranscribedAudio?, NoError> in
-                        guard let result = result else {
-                            return .single(nil)
-                        }
-                        
-                        return transcribeAudio(path: result, appLocale: arguments.controllerInteraction.sgGetChatPredictedLang() ?? appLocale)
-                    }
-                    
-                    self.transcribeDisposable = (signal
-                    |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                        guard let strongSelf = self, let arguments = strongSelf.arguments else {
-                            return
-                        }
-                        
-                        if let result = result {
-                            let _ = arguments.context.engine.messages.storeLocallyTranscribedAudio(messageId: arguments.message.id, text: result.text, isFinal: result.isFinal, error: nil).startStandalone()
-                        } else {
-                            strongSelf.audioTranscriptionState = .collapsed
-                            strongSelf.requestUpdateLayout(true)
-                        }
-                    }, completed: { [weak self] in
+                if sgTranscribesOnDevice { // MARK: Swiftgram
+                    // On the device with tinyasr, never the server (the user, 2026-11-24; a secret chat always): a message the device doesn't
+                    // write keeps why, which the bubble says. The job outlives this node.
+                    self.transcribeDisposable = (LocalMessageTranscription.shared.transcribe(context: context, message: EngineMessage(message))
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] outcome in
                         guard let strongSelf = self else {
                             return
                         }
                         strongSelf.transcribeDisposable?.dispose()
                         strongSelf.transcribeDisposable = nil
+                        switch outcome {
+                        case .local, .failed:
+                            break
+                        case .cancelled:
+                            strongSelf.audioTranscriptionState = .collapsed
+                            strongSelf.requestUpdateLayout(true)
+                        }
                     })
                 } else {
+                    LocalMessageTranscription.forgetOnDevice(context: context, messageId: message.id)
                     self.transcribeDisposable = (context.engine.messages.transcribeAudio(messageId: message.id)
                     |> deliverOnMainQueue).startStrict(next: { [weak self] result in
                         guard let strongSelf = self else {
@@ -575,9 +624,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let currentMessage = self.message
         let audioTranscriptionState = self.audioTranscriptionState
         let forcedAudioTranscriptionText = self.forcedAudioTranscriptionText
+        let transcriptionDownloadProgress = self.transcriptionDownloadProgress
         
-        return { arguments in
-            return (CGFloat.greatestFiniteMagnitude, { constrainedSize in
+        return { [weak self] arguments in
+            return (CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize in
                 let titleFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 16.0 / 17.0))
                 let descriptionFont = Font.with(size: floor(arguments.presentationData.fontSize.baseDisplaySize * 13.0 / 17.0), design: .regular, weight: .regular, traits: [.monospacedNumbers])
                 let durationFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 11.0 / 17.0))
@@ -606,6 +656,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     hasThumbnail = largestImageRepresentation(file.previewRepresentations) != nil || file.immediateThumbnailData != nil || file.mimeType.hasPrefix("image/")
                     hasThumbnailImage = hasThumbnail
                 }
+                // Without bubbles a file with a preview is a row like any other file, its preview the size of the round
+                // icon, so the names of a run of files line up and every row is as tall.
+                let isCompactThumbnail = hasThumbnail && arguments.bubbleStyle == .bubbleless && !arguments.isAttachedContentBlock
                 
                 if mediaUpdated {
                     if hasThumbnailImage {
@@ -745,13 +798,13 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 var textConstrainedSize = CGSize(width: constrainedSize.width - 44.0 - 8.0, height: constrainedSize.height)
-                if hasThumbnail {
+                if hasThumbnail && !isCompactThumbnail {
                     textConstrainedSize.width -= 80.0
                 }
                 
                 let streamingProgressDiameter: CGFloat = 20.0
                 
-                let (titleLayout, titleApply) = titleAsyncLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: hasThumbnail ? 2 : 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                let (titleLayout, titleApply) = titleAsyncLayout(TextNodeLayoutArguments(attributedString: titleString, backgroundColor: nil, maximumNumberOfLines: hasThumbnail && !isCompactThumbnail ? 2 : 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 let (descriptionLayout, descriptionApply) = descriptionAsyncLayout(TextNodeLayoutArguments(attributedString: descriptionString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .middle, constrainedSize: textConstrainedSize, alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 
                 let isViewOnceMessage = isVoice && arguments.message.minAutoremoveOrClearTimeout == viewOnceTimeout
@@ -770,12 +823,18 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 var updatedAudioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState?
                 
                 var displayTranscribe = false
-                if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
+                if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) || !LocalMessageTranscription.isTranscribable(arguments.message.id) /* MARK: Swiftgram */ {
                     displayTranscribe = false
-                } else if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat && !isViewOnceMessage && !arguments.presentationData.isPreview {
+                } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
-                    // MARK: Swiftgram
-                    if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost || true {
+                    if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
+                        // A secret chat's are transcribed on the device only, and offered only where it can (the guide of
+                        // 2026-11-24, §8.3; before, never offered).
+                        displayTranscribe = LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) && LocalMessageTranscription.fitsOnDevice(EngineMessage(arguments.message))
+                    } else if arguments.associatedData.isPremium || arguments.associatedData.alwaysDisplayTranscribeButton.providedByGroupBoost || true /* MARK: Swiftgram */ {
+                        displayTranscribe = true
+                    } else if LocalMessageTranscription.isEnabled(context: arguments.context, peerId: arguments.message.id.peerId) {
+                        // Transcribed on the device: offered without Premium.
                         displayTranscribe = true
                     } else if premiumConfiguration.audioTransciptionTrialCount > 0 {
                         if arguments.incoming {
@@ -804,7 +863,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 let currentTime = Int32(Date().timeIntervalSince1970)
-                if transcribedText == nil, let cooldownUntilTime = arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, cooldownUntilTime > currentTime, { return false }() /* MARK: Swiftgram */ {
+                if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime), { return false }() /* MARK: Swiftgram */ {
                     updatedAudioTranscriptionState = .locked
                 }
                 
@@ -838,14 +897,36 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     case let .error(error):
                         let errorTextFont = Font.regular(floor(arguments.presentationData.fontSize.baseDisplaySize * 15.0 / 17.0))
                         let errorText: String
-                        switch error {
-                        case .generic:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
-                        case .tooLong:
-                            errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                        if let failure = LocalMessageTranscription.failure(EngineMessage(arguments.message)) {
+                            // Not transcribed on the device, and not sent to the server: why.
+                            let strings = arguments.presentationData.strings
+                            switch failure {
+                            case .noSpeech:
+                                errorText = strings.Message_AudioTranscription_ErrorEmpty
+                            case let .language(language):
+                                if language != "other", let name = Locale(identifier: strings.baseLanguageCode).localizedString(forLanguageCode: language) {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguage(name.prefix(1).uppercased() + name.dropFirst()).string
+                                } else {
+                                    errorText = strings.Message_AudioTranscription_ErrorLanguageUnknown
+                                }
+                            case .tooLong:
+                                errorText = strings.Message_AudioTranscription_ErrorTooLong
+                            case .failed:
+                                errorText = strings.Message_AudioTranscription_ErrorOnDevice
+                            }
+                        } else {
+                            switch error {
+                            case .generic:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorEmpty
+                            case .tooLong:
+                                errorText = arguments.presentationData.strings.Message_AudioTranscription_ErrorTooLong
+                            }
                         }
                         textString = NSAttributedString(string: errorText, font: errorTextFont, textColor: messageTheme.secondaryTextColor)
                     }
+                } else if transcribedText == nil, case .inProgress = effectiveAudioTranscriptionState, let progress = transcriptionDownloadProgress {
+                    // The speech models download first (spec 2026-11-16): said where the text will be.
+                    textString = NSAttributedString(string: LocalMessageTranscription.downloadText(progress: progress, format: { arguments.presentationData.strings.Chat_Dictation_Downloading($0).string }), font: textFont, textColor: messageTheme.secondaryTextColor)
                 } else {
                     textString = nil
                 }
@@ -853,6 +934,13 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 let horizontalInset: CGFloat = (arguments.layoutConstants.bubble.edgeInset + arguments.layoutConstants.bubble.borderInset) * 2.0
                 let inlineTextConstrainedSize = CGSize(width: constrainedSize.width, height: constrainedSize.height)
                 let (textLayout, textApply) = textAsyncLayout(TextNodeLayoutArguments(attributedString: textString, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: inlineTextConstrainedSize.width - horizontalInset, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+
+                // Only a final on-device transcription has word times, and only when the text shown is it (not a
+                // translation).
+                var wordHighlight: WordHighlight?
+                if let transcribedText, case .expanded = effectiveAudioTranscriptionState, case let .success(text, isPending) = transcribedText, !isPending, let shownString = textString?.string, shownString == text, let timings = LocalMessageTranscription.wordTimings(EngineMessage(arguments.message)), let ranges = timings.ranges(in: shownString) {
+                    wordHighlight = WordHighlight(timings: timings, ranges: ranges, string: shownString, font: textFont, color: messageTheme.primaryTextColor, accentColor: messageTheme.mediaActiveControlColor, width: inlineTextConstrainedSize.width - horizontalInset)
+                }
                 
                 let minVoiceWidth: CGFloat = 120.0
                 let maxVoiceWidth = constrainedSize.width - 36.0
@@ -867,7 +955,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 
                 if hasThumbnail {
                     let currentIconFrame: CGRect
-                    if arguments.isAttachedContentBlock {
+                    if isCompactThumbnail {
+                        currentIconFrame = CGRect(origin: CGPoint(), size: CGSize(width: chatMessageBubblelessFileThumbnailSize, height: chatMessageBubblelessFileThumbnailSize))
+                        controlAreaWidth = currentIconFrame.maxX + 8.0
+                    } else if arguments.isAttachedContentBlock {
                         currentIconFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: 59.0, height: 59.0))
                         controlAreaWidth = 71.0
                     } else {
@@ -890,8 +981,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         )
                         controlAreaWidth = progressFrame.maxX + 8.0
                     } else {
+                        // Without bubbles there is no bubble padding around a file: its control starts on the text
+                        // column.
                         progressFrame = CGRect(
-                            origin: CGPoint(x: 3.0, y: isVoice ? -3.0 : 0.0),
+                            origin: CGPoint(x: arguments.bubbleStyle.isBubbleless ? 0.0 : 3.0, y: isVoice ? -3.0 : 0.0),
                             size: CGSize(width: progressDiameter, height: progressDiameter)
                         )
                         controlAreaWidth = progressFrame.maxX + 8.0
@@ -917,9 +1010,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         } else if let attribute = attribute as? ViewCountMessageAttribute {
                             viewCount = attribute.count
                         } else if let attribute = attribute as? ReplyThreadMessageAttribute, case .peer = arguments.chatLocation {
-                            if let channel = arguments.message.peers[arguments.message.id.peerId] as? TelegramChannel, case .group = channel.info {
-                                dateReplies = Int(attribute.count)
-                            }
+                            dateReplies = chatMessageDateReplyCount(message: arguments.message, attribute: attribute)
                         } else if let attribute = attribute as? PaidStarsMessageAttribute, arguments.message.id.peerId.namespace == Namespaces.Peer.CloudChannel {
                             starsCount = attribute.stars.value
                         }
@@ -979,7 +1070,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 
                 var minLayoutWidth: CGFloat
                 if hasThumbnail {
-                    minLayoutWidth = max(titleLayout.size.width, descriptionMaxWidth) + 86.0
+                    minLayoutWidth = max(titleLayout.size.width, descriptionMaxWidth) + (isCompactThumbnail ? chatMessageBubblelessFileThumbnailSize + 8.0 : 86.0)
                 } else if isVoice {
                     let descriptionAndStatusWidth = descriptionLayout.size.width
                     
@@ -1014,11 +1105,12 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     viewOnceIconImage = principalGraphics.radialIndicatorViewOnceIcon
                 }
                 
-                return (minLayoutWidth, { boundingWidth in
+                return (minLayoutWidth, { [weak self] boundingWidth in
                     let titleAndDescriptionHeight = titleLayout.size.height - 1.0 + descriptionLayout.size.height
                     
                     let normHeight: CGFloat
-                    if hasThumbnail {
+                    // A compact preview is a row like any other file's: its text centres on the 44pt icon.
+                    if hasThumbnail && !isCompactThumbnail {
                         if arguments.isAttachedContentBlock {
                             normHeight = 58.0
                         } else {
@@ -1037,7 +1129,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     }
                     
                     var fittedLayoutSize: CGSize
-                    if hasThumbnail {
+                    if hasThumbnail && !isCompactThumbnail {
                         let textSizes = titleFrame.union(descriptionFrame).size
                         fittedLayoutSize = CGSize(width: textSizes.width + controlAreaWidth, height: 59.0)
                     } else if isVoice {
@@ -1082,6 +1174,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             strongSelf.presentationData = arguments.presentationData
                             strongSelf.message = arguments.message
                             strongSelf.arguments = arguments
+                            strongSelf.observeTranscriptionDownload(messageId: arguments.message.id)
                             strongSelf.file = arguments.file
                             
                             let _ = titleApply()
@@ -1256,6 +1349,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                                 let shouldUpdateLayout = textSelectionNode.frame.size != textFrame.size
                                 textSelectionNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
                                 textSelectionNode.highlightAreaNode.frame = CGRect(origin: CGPoint(), size: textFrame.size)
+                                strongSelf.updateTextSelectionKnobSurfaceFrame()
                                 if shouldUpdateLayout {
                                     textSelectionNode.updateLayout()
                                 }
@@ -1402,15 +1496,48 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             
                             if let iconFrame = iconFrame {
                                 let iconNode: TransformImageNode
+                                var isNewIconNode = false
                                 if let current = strongSelf.iconNode {
                                     iconNode = current
                                 } else {
+                                    isNewIconNode = true
                                     iconNode = TransformImageNode()
                                     strongSelf.iconNode = iconNode
                                     strongSelf.insertSubnode(iconNode, at: 0)
                                     let arguments = TransformImageArguments(corners: ImageCorners(radius: 8.0), imageSize: CGSize(width: 74.0, height: 74.0), boundingSize: CGSize(width: 74.0, height: 74.0), intrinsicInsets: UIEdgeInsets(), emptyColor: messageTheme.mediaPlaceholderColor)
                                     let apply = iconNode.asyncLayout()(arguments)
                                     apply()
+                                }
+                                // Without bubbles the preview is drawn for its row icon's size; back in bubbles, as above.
+                                let compactThumbnailSize: CGSize? = isCompactThumbnail ? iconFrame.size : nil
+                                if strongSelf.drawnCompactThumbnailSize != compactThumbnailSize {
+                                    strongSelf.drawnCompactThumbnailSize = compactThumbnailSize
+                                    let imageSize = compactThumbnailSize ?? CGSize(width: 74.0, height: 74.0)
+                                    let imageArguments = TransformImageArguments(corners: ImageCorners(radius: compactThumbnailSize != nil ? chatMessageBubblelessFileThumbnailCornerRadius : 8.0), imageSize: imageSize, boundingSize: imageSize, intrinsicInsets: UIEdgeInsets(), emptyColor: messageTheme.mediaPlaceholderColor)
+                                    let iconLayout = iconNode.asyncLayout()
+                                    if isNewIconNode {
+                                        // Nothing is drawn yet, so this only sets the size the signal below draws for.
+                                        iconLayout(imageArguments)()
+                                    } else {
+                                        // A drawn preview is drawn again for its new size, which runs its transform:
+                                        // off the main queue, as a layout pass would.
+                                        let redrawDisposable: MetaDisposable
+                                        if let current = strongSelf.compactThumbnailRedrawDisposable {
+                                            redrawDisposable = current
+                                        } else {
+                                            redrawDisposable = MetaDisposable()
+                                            strongSelf.compactThumbnailRedrawDisposable = redrawDisposable
+                                        }
+                                        redrawDisposable.set((Signal<() -> Void, NoError> { subscriber in
+                                            subscriber.putNext(iconLayout(imageArguments))
+                                            subscriber.putCompletion()
+                                            return EmptyDisposable
+                                        }
+                                        |> runOn(Queue.concurrentDefaultQueue())
+                                        |> deliverOnMainQueue).startStrict(next: { apply in
+                                            apply()
+                                        }))
+                                    }
                                 }
                                 if let updateImageSignal = updateImageSignal {
                                     iconNode.setSignal(updateImageSignal)
@@ -1548,6 +1675,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             }
                             
                             strongSelf.updateIsTranslating(isTranslating)
+
+                            strongSelf.wordHighlight = wordHighlight
+                            strongSelf.wordHighlightPosition = nil
+                            strongSelf.updateWordHighlight()
                         }
                     })
                 })
@@ -1785,8 +1916,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         }
         
-        let backgroundNodeColor: UIColor
+        var backgroundNodeColor: UIColor
         let foregroundNodeColor: UIColor
+        var statusGlassTint: UIColor?
         if self.iconNode != nil {
             backgroundNodeColor = presentationData.theme.theme.chat.message.mediaOverlayControlColors.fillColor
             foregroundNodeColor = .white
@@ -1794,8 +1926,15 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             backgroundNodeColor = arguments.customTintColor ?? messageTheme.mediaActiveControlColor
             if incoming && messageTheme.mediaActiveControlColor.rgb != 0xffffff {
                 foregroundNodeColor = .white
+            } else if arguments.bubbleStyle.isBubbleless {
+                // Without bubbles a cut-out glyph would show no bubble through it: it takes the page's colour.
+                foregroundNodeColor = bubblelessPageColor(presentationData.theme.theme)
             } else {
                 foregroundNodeColor = .clear
+            }
+            if incoming && arguments.bubbleStyle.isBubbleless && arguments.customTintColor == nil {
+                statusGlassTint = backgroundNodeColor
+                backgroundNodeColor = .clear
             }
         }
 
@@ -1832,6 +1971,39 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             statusNode.frame = CGRect(origin: CGPoint(), size: progressFrame.size)
         } else if let statusNode = self.statusNode {
             statusNode.backgroundNodeColor = backgroundNodeColor
+            // The glyph's colour follows the bubble mode (above); written only when it changes.
+            if statusNode.foregroundNodeColor != foregroundNodeColor {
+                statusNode.foregroundNodeColor = foregroundNodeColor
+            }
+        }
+        
+        if let statusGlassTint, let statusNode = self.statusNode {
+            let glassView: StaticGlassBackgroundView
+            if let current = self.statusGlassView {
+                glassView = current
+            } else {
+                glassView = StaticGlassBackgroundView()
+                glassView.isUserInteractionEnabled = false
+                self.statusGlassView = glassView
+                if animated {
+                    glassView.layer.animateScale(from: 0.1, to: 1.0, duration: 0.2)
+                }
+            }
+            // Under the glyph, also when the control is made anew.
+            self.statusContainerNode.contentNode.view.insertSubview(glassView, belowSubview: statusNode.view)
+            let glassFrame = CGRect(origin: CGPoint(), size: progressFrame.size)
+            glassView.frame = glassFrame
+            glassView.update(size: glassFrame.size, cornerRadius: glassFrame.height * 0.5, isDark: presentationData.theme.theme.overallDarkAppearance, tint: .color(statusGlassTint))
+        } else if let glassView = self.statusGlassView {
+            self.statusGlassView = nil
+            if animated {
+                glassView.layer.animateScale(from: 1.0, to: 0.1, duration: 0.2, removeOnCompletion: false)
+                glassView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak glassView] _ in
+                    glassView?.removeFromSuperview()
+                })
+            } else {
+                glassView.removeFromSuperview()
+            }
         }
         
         let effectsEnabled = self.context?.sharedContext.energyUsageSettings.fullTranslucency ?? true
@@ -1878,6 +2050,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
             }
         } else if let streamingStatusNode = self.streamingStatusNode {
             streamingStatusNode.backgroundNodeColor = backgroundNodeColor
+            if streamingStatusNode.foregroundNodeColor != foregroundNodeColor {
+                streamingStatusNode.foregroundNodeColor = foregroundNodeColor
+            }
         }
         
         if let statusNode = self.statusNode {
@@ -1920,6 +2095,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         var cutoutFrame = streamingCacheStatusFrame.insetBy(dx: -(1.0 + UIScreenPixel), dy: -(1.0 + UIScreenPixel)).offsetBy(dx: progressFrame.minX - 6.0, dy: progressFrame.minY)
         if file.isVoice {
             cutoutFrame.origin.y += 6.0
+        }
+        if arguments.bubbleStyle.isBubbleless {
+            // In the status node's own coordinates, wherever the control sits (without bubbles, on the text column).
+            cutoutFrame = streamingCacheStatusFrame.insetBy(dx: -(1.0 + UIScreenPixel), dy: -(1.0 + UIScreenPixel)).offsetBy(dx: -progressFrame.minX, dy: -progressFrame.minY)
         }
         
         if (streamingState == .none && self.selectionNode == nil) || presentationData.isPreview {
@@ -2033,6 +2212,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+    self.removeTextSelectionKnobSurface()
             }
         }
     }
@@ -2050,13 +2230,16 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     knobColor = item.presentationData.theme.theme.chat.message.outgoing.textSelectionKnobColor
                 }
                 
+                let textSelectionKnobSurface = UIView()
+                textSelectionKnobSurface.isUserInteractionEnabled = false
+                self.textSelectionKnobSurface = textSelectionKnobSurface
                 let textSelectionNode = TextSelectionNode(theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: item.presentationData.theme.theme.overallDarkAppearance), strings: item.presentationData.strings, textNodeOrView: .node(self.textNode), updateIsActive: { [weak self] value in
                     self?.updateIsTextSelectionActive?(value)
                 }, present: { [weak self] c, a in
                     self?.arguments?.controllerInteraction.presentGlobalOverlayController(c, a)
                 }, rootView: { [weak rootNode] in
                     return rootNode?.view
-                }, performAction: { [weak self] text, action in
+                }, externalKnobSurface: textSelectionKnobSurface, performAction: { [weak self] text, action in
                     guard let strongSelf = self, let item = strongSelf.arguments else {
                         return
                     }
@@ -2068,6 +2251,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 self.textClippingNode.insertSubnode(textSelectionNode.highlightAreaNode, belowSubnode: self.textNode)
                 textSelectionNode.frame = self.textNode.frame
                 textSelectionNode.highlightAreaNode.frame = self.textNode.frame
+                // Above everything in this node, the clipping node included.
+                self.view.addSubview(textSelectionKnobSurface)
+                self.updateTextSelectionKnobSurfaceFrame()
             }
         } else {
             if let textSelectionNode = self.textSelectionNode {
@@ -2078,10 +2264,29 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     textSelectionNode?.highlightAreaNode.removeFromSupernode()
                     textSelectionNode?.removeFromSupernode()
                 })
+    self.removeTextSelectionKnobSurface()
             }
         }
     }
     
+    /// Over the selection node, in this node's coordinates: the knobs are laid out in the selection node's.
+    private func updateTextSelectionKnobSurfaceFrame() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface, let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        textSelectionKnobSurface.frame = self.textClippingNode.view.convert(textSelectionNode.frame, to: self.view)
+    }
+
+    private func removeTextSelectionKnobSurface() {
+        guard let textSelectionKnobSurface = self.textSelectionKnobSurface else {
+            return
+        }
+        self.textSelectionKnobSurface = nil
+        textSelectionKnobSurface.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionKnobSurface] _ in
+            textSelectionKnobSurface?.removeFromSuperview()
+        })
+    }
+
     public func transitionNode(media: EngineRawMedia) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {
         if let iconNode = self.iconNode, let file = self.file, file.isEqual(to: media) {
             return (iconNode, iconNode.bounds, { [weak iconNode] in
@@ -2119,6 +2324,55 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private func stopTimer() {
         self.playerUpdateTimer?.invalidate()
         self.playerUpdateTimer = nil
+    }
+
+    /// While the message plays with its on-device transcription expanded: the word being said in the accent color,
+    /// earlier words as usual, later ones dimmed. Otherwise the plain text. Recolors only the text node, and only when
+    /// the word changes.
+    private func updateWordHighlight() {
+        guard let highlight = self.wordHighlight, case .expanded = self.audioTranscriptionState, let status = self.playerStatus, case .playing = status.status else {
+            self.wordHighlightTimer?.invalidate()
+            self.wordHighlightTimer = nil
+            if self.wordHighlightPosition != nil {
+                self.wordHighlightPosition = nil
+                if let highlight = self.wordHighlight {
+                    self.applyWordHighlight(highlight, position: nil)
+                }
+            }
+            return
+        }
+        if self.wordHighlightTimer == nil {
+            let timer = SwiftSignalKit.Timer(timeout: 1.0 / 30.0, repeat: true, completion: { [weak self] in
+                self?.updateWordHighlight()
+            }, queue: Queue.mainQueue())
+            self.wordHighlightTimer = timer
+            timer.start()
+        }
+        let time = status.timestamp + (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
+        let position = highlight.timings.position(at: time)
+        if let current = self.wordHighlightPosition, current == position {
+            return
+        }
+        self.wordHighlightPosition = position
+        self.applyWordHighlight(highlight, position: position)
+    }
+
+    private func applyWordHighlight(_ highlight: WordHighlight, position: (current: Int?, spoken: Int)?) {
+        let string = NSMutableAttributedString(string: highlight.string, font: highlight.font, textColor: highlight.color)
+        if let position {
+            let length = (highlight.string as NSString).length
+            // Everything after the last word said is still to come.
+            let reached = position.current.map { $0 + 1 } ?? position.spoken
+            let dimFrom = reached > 0 && reached <= highlight.ranges.count ? highlight.ranges[reached - 1].upperBound : (reached == 0 ? 0 : length)
+            if dimFrom < length {
+                string.addAttribute(.foregroundColor, value: highlight.color.withMultipliedAlpha(0.5), range: NSRange(location: dimFrom, length: length - dimFrom))
+            }
+            if let current = position.current, current < highlight.ranges.count {
+                string.addAttribute(.foregroundColor, value: highlight.accentColor, range: highlight.ranges[current])
+            }
+        }
+        let (_, apply) = TextNode.asyncLayout(self.textNode)(TextNodeLayoutArguments(attributedString: string, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: highlight.width, height: .greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+        let _ = apply()
     }
     
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

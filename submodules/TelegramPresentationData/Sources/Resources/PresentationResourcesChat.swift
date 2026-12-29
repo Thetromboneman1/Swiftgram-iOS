@@ -238,7 +238,7 @@ public struct PresentationResourcesChat {
     
     public static func chatInputPanelEncircledCloseIconImage(_ theme: PresentationTheme) -> UIImage? {
         return theme.image(PresentationResourceKey.chatInputPanelEncircledCloseIconImage.rawValue, { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/EncircledCloseButton"), color: theme.chat.inputPanel.panelControlAccentColor)
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/EncircledCloseButton"), color: theme.chat.inputPanel.panelControlColor)
         })
     }
     
@@ -1078,6 +1078,31 @@ public struct PresentationResourcesChat {
     public static func chatPsaInfo(_ theme: PresentationTheme, color: UInt32) -> UIImage? {
         return theme.image(PresentationResourceParameterKey.chatPsaInfo(color: color), { theme in
             return generateTintedImage(image: UIImage(bundleImageName: "Chat/Message/Question"), color: UIColor(rgb: color))
+        })
+    }
+    
+    /// The chat list's verified check in a forward header's name colour (`color` is ARGB), its tick cut out of the
+    /// badge as a tinted check is drawn in a profile's header: the name may be white (a sticker's header).
+    public static func chatForwardInfoVerifiedIcon(_ theme: PresentationTheme, color: UInt32) -> UIImage? {
+        return theme.image(PresentationResourceParameterKey.chatForwardInfoVerifiedIcon(color: color), { theme in
+            guard let backgroundImage = UIImage(bundleImageName: "Chat List/PeerVerifiedIconBackground"), let foregroundImage = UIImage(bundleImageName: "Chat List/PeerVerifiedIconForeground") else {
+                return nil
+            }
+            return generateImage(backgroundImage.size, contextGenerator: { size, context in
+                if let backgroundCgImage = backgroundImage.cgImage, let foregroundCgImage = foregroundImage.cgImage {
+                    context.clear(CGRect(origin: CGPoint(), size: size))
+                    context.saveGState()
+                    context.clip(to: CGRect(origin: .zero, size: size), mask: backgroundCgImage)
+                    context.setFillColor(UIColor(argb: color).cgColor)
+                    context.fill(CGRect(origin: CGPoint(), size: size))
+                    context.restoreGState()
+                    
+                    context.setBlendMode(.copy)
+                    context.clip(to: CGRect(origin: .zero, size: size), mask: foregroundCgImage)
+                    context.setFillColor(UIColor.clear.cgColor)
+                    context.fill(CGRect(origin: CGPoint(), size: size))
+                }
+            }, opaque: false)
         })
     }
     

@@ -11,7 +11,7 @@ scripts/build-local.sh doctor \
 
 ## Xcode does not match `versions.json`
 
-The repository pins Xcode 26.2. This Mac currently has Xcode 26.6.
+Since Swiftgram 13.5.1 the repository pins Xcode 27.1, and an Xcode 26 installation cannot build it. The 12.9.2 source pinned Xcode 26.2 and was built with 26.6; the notes below are from that build.
 
 - A newer same-major Xcode is treated as a warning and built with `--overrideXcodeVersion`.
 - A different major version or an older SDK is a failure.

@@ -110,6 +110,17 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl" >> "${GITHUB_PATH}"
 
+      - name: Fetch the public Swiftgram history
+        id: upstream
+        working-directory: ${{ inputs.trusted_validator_ref != '' && 'candidate' || '.' }}
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags https://github.com/Swiftgram/Telegram-iOS.git \
+            +refs/heads/master:refs/ci/swiftgram-upstream
+          echo "sha=$(git rev-parse refs/ci/swiftgram-upstream)" >> "${GITHUB_OUTPUT}"
+
       - name: Validate repository and translation privacy boundary
         working-directory: ${{ inputs.trusted_validator_ref != '' && 'candidate' || '.' }}
         env:
@@ -117,6 +128,7 @@ jobs:
           CI_COMMITTED_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
+          CI_UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
           VALIDATOR_PATH: ${{ inputs.trusted_validator_ref != '' && '../scripts/ci-validate-repository.sh' || 'scripts/ci-validate-repository.sh' }}
         run: "${VALIDATOR_PATH}"
 
@@ -137,6 +149,7 @@ jobs:
           MEMORY_GUARD_PATH: ${{ inputs.trusted_validator_ref != '' && '../scripts/run-with-memory-guard.py' || 'scripts/run-with-memory-guard.py' }}
           SCAN_BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
           SCAN_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
           python3 "${MEMORY_GUARD_PATH}" \
@@ -157,6 +170,8 @@ jobs:
           else
             log_range="HEAD"
           fi
+          # Every commit that is not already in public Swiftgram history. The scan above covers the whole merged tree.
+          log_range="${log_range} ^${UPSTREAM_SHA}"
           python3 "${MEMORY_GUARD_PATH}" \
             --max-process-mib 4096 \
             --max-group-mib 8192 \
@@ -170,7 +185,8 @@ jobs:
 
   translation-tests:
     name: Run Boneman translation tests
-    runs-on: macos-26
+    # Swiftgram 13.5.1 builds with Xcode 27.1 (versions.json), the default on this image.
+    runs-on: xcode-27
     timeout-minutes: 120
     steps:
       - name: Check out repository and submodules

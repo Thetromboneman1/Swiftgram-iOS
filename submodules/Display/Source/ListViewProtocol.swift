@@ -32,8 +32,6 @@ public protocol ListView: ASDisplayNode {
     var insets: UIEdgeInsets { get }
     var visibleSize: CGSize { get }
     var isTracking: Bool { get }
-    var trackingOffset: CGFloat { get }
-    var beganTrackingAtTopOrigin: Bool { get }
     var isDragging: Bool { get }
     var edgeEffectExtension: CGFloat { get }
     var displayedItemRange: ListViewDisplayedItemRange { get }
@@ -87,6 +85,7 @@ public protocol ListView: ASDisplayNode {
     func forEachAccessoryItemNode(_ f: (ListViewAccessoryItemNode) -> Void)
 
     func ensureItemNodeVisible(_ node: ListViewItemNode, animated: Bool, overflow: CGFloat, allowIntersection: Bool, atTop: Bool, curve: ListViewAnimationCurve)
+    func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode, focusedFrame: CGRect?)
 
     func clearHighlightAnimated(_ animated: Bool)
 }

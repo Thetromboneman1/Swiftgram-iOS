@@ -17,7 +17,7 @@ The supported release path is `Make.py` plus Bazel. `scripts/build-local.sh` wra
 | Bazel | Repository-pinned 8.4.2, downloaded and checksum-verified by `Make.py` |
 | Free space at audit | 853 GiB |
 
-`versions.json` pins Xcode 26.2. The doctor reports the local 26.6 installation as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use Xcode 26.2 when byte-for-byte parity with Swiftgram's tagged build is required.
+`versions.json` pins Xcode 27.1 since the Swiftgram 13.5.1 merge, so the Xcode 26 installation above (used for 12.9.2) must be updated to Xcode 27 before the next local build. Before that merge it pinned Xcode 26.2. The doctor reports the local 26.6 installation as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use Xcode 26.2 when byte-for-byte parity with Swiftgram's tagged build is required.
 
 No Homebrew package was added for this fork during the environment audit. Existing installations of `gh`, `jq`, `actionlint`, `shellcheck`, `yamllint`, and `gitleaks` were reused.
 

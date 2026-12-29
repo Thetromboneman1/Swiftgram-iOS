@@ -1,5 +1,3 @@
-import SGDebugUI
-import SGSettingsUI
 import UndoUI
 //
 import ContactListUI
@@ -18,6 +16,10 @@ import OpenInExternalAppUI
 import BrowserUI
 import OverlayStatusController
 import PresentationDataUtils
+import UrlWhitelist
+import OpenUserGeneratedUrl
+import DebugSettingsUI
+import MessageWidget
 
 public struct ParsedSecureIdUrl {
     public let peerId: EnginePeer.Id
@@ -29,6 +31,11 @@ public struct ParsedSecureIdUrl {
 }
 
 public func parseProxyUrl(sharedContext: SharedAccountContext, url: URL) -> ProxyServerSettings? {
+    // Checked first: a WEB link is a distinct scheme/path and must never be
+    // downgraded into an .mtp entry by the generic proxy parser.
+    if let webSettings = parseWebProxySettingsLink(url.absoluteString) {
+        return webSettings
+    }
     guard let proxy = parseProxyUrl(sharedContext: sharedContext, url: url.absoluteString) else {
         return nil
     }
@@ -142,19 +149,6 @@ func formattedConfirmationCode(_ code: Int) -> String {
     return result
 }
 
-private func canonicalExternalUrl(from url: String) -> URL? {
-    var urlWithScheme = url
-    if !url.contains("://") && !url.hasPrefix("mailto:") {
-        urlWithScheme = "http://" + url
-    }
-    if let parsed = URL(string: urlWithScheme) {
-        return parsed
-    } else if let encoded = (urlWithScheme as NSString).addingPercentEncoding(withAllowedCharacters: .urlQueryValueAllowed) {
-        return URL(string: encoded)
-    }
-    return nil
-}
-
 private func makeResolvedUrlHandler(
     context: AccountContext,
     presentationData: PresentationData,
@@ -175,9 +169,12 @@ private func makeResolvedUrlHandler(
                 openPeer: { peer, navigation in
                     switch navigation {
                     case .info:
-                        if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                            context.sharedContext.applicationBindings.dismissNativeController()
-                            navigationController?.pushViewController(infoController)
+                        // A strong capture, as the enclosing closure's: the task lives only until the local read finishes.
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                                context.sharedContext.applicationBindings.dismissNativeController()
+                                navigationController?.pushViewController(infoController)
+                            })
                         }
                     case let .chat(textInputState, subject, peekData):
                         context.sharedContext.applicationBindings.dismissNativeController()
@@ -373,6 +370,25 @@ private func makeTelegramUrl(_ path: String, queryItems: [URLQueryItem] = []) ->
 }
 
 func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
+    // A login part hides the host a link opens (see `externalUrlWithLoginPart`). Every external link leaves through
+    // here, whoever opens it, so here it is confirmed, unless a prompt that showed the real host was just accepted.
+    if let loginPartUrl = externalUrlWithLoginPart(url), !consumeLoginPartConfirmation(loginPartUrl) {
+        let controller = openLinkConfirmationController(
+            context: context,
+            presentationData: presentationData,
+            updatedPresentationData: .single(presentationData),
+            displayUrl: urlRemovingLoginPart(loginPartUrl).absoluteString,
+            open: {
+                openCheckedExternalUrl(context: context, urlContext: urlContext, url: url, forceExternal: forceExternal, presentationData: presentationData, navigationController: navigationController, dismissInput: dismissInput)
+            }
+        )
+        context.sharedContext.presentGlobalController(controller, nil)
+        return
+    }
+    openCheckedExternalUrl(context: context, urlContext: urlContext, url: url, forceExternal: forceExternal, presentationData: presentationData, navigationController: navigationController, dismissInput: dismissInput)
+}
+
+private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURLContext, url: String, forceExternal: Bool, presentationData: PresentationData, navigationController: NavigationController?, dismissInput: @escaping () -> Void) {
     if forceExternal || url.lowercased().hasPrefix("tel:") || url.lowercased().hasPrefix("calshow:") {
         if url.lowercased().hasPrefix("tel:+888") {
             context.sharedContext.presentGlobalController(textAlertController(context: context, title: nil, text: presentationData.strings.Conversation_CantPhoneCallAnonymousNumberError, actions: [
@@ -439,6 +455,30 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
         if let scheme = parsedUrl.scheme, (scheme == "tg" || scheme == context.sharedContext.applicationBindings.appSpecificScheme) {
             var convertedUrl: String?
             let host = parsedUrl.host?.lowercased() ?? ""
+            if host == "debug", parsedUrl.path == "/crash_reports" {
+                handleResolvedUrl(.settings(.path("debug/crash_reports")))
+                return
+            }
+            #if DEBUG
+            if host == "debug", parsedUrl.path == "/widget_profile" {
+                // The bot-profile widget design's debug path (§6.8) for driving a simulator, as Debug Settings ▸ "Open
+                // widget profile page" does: the profile case whose file name starts with `case` (`auto/46`–`48`) shows
+                // on the next bot profile opened.
+                let prefix = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "case" })?.value ?? ""
+                if let item = widgetProfilePageDebugCases().first(where: { $0.name.hasPrefix(prefix) }) {
+                    MessageWidgetProfilePageDebug.setNextOpen(html: item.html)
+                }
+                return
+            }
+            #endif
+            if host == "sendgrams" {
+                guard parsedUrl.path.isEmpty || parsedUrl.path == "/",
+                      let components = URLComponents(url: parsedUrl, resolvingAgainstBaseURL: false) else {
+                    return
+                }
+                handleInternalUrl("https://t.me/sendgrams" + (components.percentEncodedQuery.map { "?" + $0 } ?? ""))
+                return
+            }
             if let query = parsedUrl.query, let params = QueryParameters(query) {
                 switch host {
                 case "localpeer":
@@ -481,6 +521,16 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                             queryItems.append(URLQueryItem(name: "text", value: shareText))
                         }
                         convertedUrl = makeTelegramUrl("/share/url", queryItems: queryItems)
+                    }
+                case "webproxy":
+                    // A WEB relay has no port (always 443) and no user/pass, so it cannot
+                    // reuse the socks/proxy conversion below without being read back as .mtp.
+                    // `host` is a legacy input alias for `server`.
+                    if let server = params["server"] ?? params["host"], !server.isEmpty, let secret = params["secret"], !secret.isEmpty {
+                        convertedUrl = makeTelegramUrl("/webproxy", queryItems: [
+                            URLQueryItem(name: "server", value: server),
+                            URLQueryItem(name: "secret", value: secret)
+                        ])
                     }
                 case "socks", "proxy":
                     let server = params["server"] ?? params["proxy"]
@@ -536,16 +586,13 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                     if let idValue = params["id"].flatMap(Int64.init), idValue > 0 {
                         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue))))
                         |> deliverOnMainQueue).startStandalone(next: { peer in
-                            if let peer = peer, let controller = context.sharedContext.makePeerInfoController(
-                                context: context,
-                                updatedPresentationData: nil,
-                                peer: peer,
-                                mode: .generic,
-                                avatarInitiallyExpanded: false,
-                                fromChat: false,
-                                requestsContext: nil
-                            ) {
-                                navigationController?.pushViewController(controller)
+                            if let peer = peer {
+                                // A strong capture, as the enclosing closure's: the task lives only until the local read finishes.
+                                Task { @MainActor in
+                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { controller in
+                                        navigationController?.pushViewController(controller)
+                                    })
+                                }
                             }
                         })
                         return
@@ -567,7 +614,11 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                     }
                 case "contact":
                     if let token = params["token"] {
-                        convertedUrl = makeTelegramUrl("/contact/\(token)")
+                        var queryItems: [URLQueryItem] = []
+                        if let noPaidMessagesToken = params["free"], !noPaidMessagesToken.isEmpty {
+                            queryItems.append(URLQueryItem(name: "free", value: noPaidMessagesToken))
+                        }
+                        convertedUrl = makeTelegramUrl("/contact/\(token)", queryItems: queryItems)
                     }
                 case "confirmphone":
                     if let phone = params["phone"], let hash = params["hash"] {
@@ -668,7 +719,11 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                 case "send_gift":
                     if let recipient = params["to"] {
                         if let id = Int64(recipient) {
-                            handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            // A user id is positive, as for tg://user: a negative one that does not fit Int32 has no
+                            // Int64 form, which reading the peer traps on.
+                            if id > 0 {
+                                handleResolvedUrl(.sendGift(peerId: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(id))))
+                            }
                         } else {
                             let _ = (context.engine.peers.resolvePeerByName(name: recipient, referrer: nil)
                             |> deliverOnMainQueue).start(next: { result in
@@ -690,6 +745,10 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                             }
                             handleResolvedUrl(.createBot(parentBot: peer.id, username: params["username"], title: params["name"]))
                         })
+                    }
+                case "botinvite":
+                    if let username = params["username"] {
+                        convertedUrl = makeTelegramUrl("/botinvite/\(username)")
                     }
                 case "textStyle":
                     if let slug = params["slug"] {
@@ -721,10 +780,13 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                     var referrer: String?
                     var albumId: Int64?
                     var collectionId: Int64?
+                    var noPaidMessagesToken: String?
                     
                     for queryItem in params.items {
                         if let value = queryItem.value {
                             switch queryItem.name {
+                            case "free":
+                                noPaidMessagesToken = value
                             case "phone":
                                 phone = value
                             case "domain":
@@ -800,6 +862,9 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                         if direct {
                             queryItems.append(URLQueryItem(name: "direct", value: nil))
                         }
+                        if let noPaidMessagesToken {
+                            queryItems.append(URLQueryItem(name: "free", value: noPaidMessagesToken))
+                        }
                         convertedUrl = makeTelegramUrl("/+\(phone)", queryItems: queryItems)
                     } else if let domain = domain {
                         var path = "/\(domain)"
@@ -862,6 +927,9 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                         if direct {
                             queryItems.append(URLQueryItem(name: "direct", value: nil))
                         }
+                        if let noPaidMessagesToken {
+                            queryItems.append(URLQueryItem(name: "free", value: noPaidMessagesToken))
+                        }
                         
                         convertedUrl = makeTelegramUrl(path, queryItems: queryItems)
                     }
@@ -871,70 +939,11 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
                 case "stars":
                     handleResolvedUrl(.stars)
                 case "sg":
-                    if let path = parsedUrl.pathComponents.last {
-                        switch path {
-                            case "debug":
-                                if let debugController = context.sharedContext.makeDebugSettingsController(context: context) {
-                                    navigationController?.pushViewController(debugController)
-                                    return
-                                }
-                            case "sgdebug", "sg_debug":
-                                navigationController?.pushViewController(sgDebugController(context: context))
-                                return
-                            case "settings":
-                                navigationController?.pushViewController(sgSettingsController(context: context))
-                                return
-                            case "ios_settings":
-                                context.sharedContext.applicationBindings.openSettings()
-                                return
-                            case "contacts":
-                                if let lastViewController = navigationController?.viewControllers.last as? ViewController {
-                                    lastViewController.present(ContactsController(context: context), in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
-                                }
-                                return
-                            case "pro", "premium", "buy":
-                                if context.sharedContext.immediateSGStatus.status > 1 {
-                                    navigationController?.pushViewController(context.sharedContext.makeSGProController(context: context))
-                                } else {
-                                    if let lastViewController = navigationController?.viewControllers.last as? ViewController {
-                                        if let payWallController = context.sharedContext.makeSGPayWallController(context: context) {
-                                            lastViewController.present(payWallController, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
-                                        } else {
-                                            lastViewController.present(context.sharedContext.makeSGUpdateIOSController(), animated: true)
-                                        }
-                                    }
-                                }
-                            case "restart":
-                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                let lang = presentationData.strings.baseLanguageCode
-                                context.sharedContext.presentGlobalController(
-                                    UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .info(title: nil,
-                                            text: "Common.RestartRequired".i18n(lang),
-                                            timeout: nil,
-                                            customUndoText: "Common.RestartNow".i18n(lang)
-                                        ),
-                                        elevatedLayout: false,
-                                        action: { action in if action == .undo { exit(0) }; return true }
-                                    ),
-                                    nil
-                                )
-                            case "restore_purchases", "pro_restore", "validate", "restore":
-                                let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                                let lang = presentationData.strings.baseLanguageCode
-                                context.sharedContext.presentGlobalController(UndoOverlayController(
-                                        presentationData: presentationData,
-                                        content: .info(title: nil, text: "PayWall.Button.Restoring".i18n(lang), timeout: nil, customUndoText: nil),
-                                        elevatedLayout: false,
-                                        action: { _ in return false }
-                                    ),
-                                nil)
-                                context.sharedContext.SGIAP?.restorePurchases {}
-                            default:
-                                break
-                        }
+                    // MARK: Swiftgram
+                    if sgHandleInternalUrlRoute(context: context, parsedUrl: parsedUrl, navigationController: navigationController) {
+                        return
                     }
+                    //
                 case "ton":
                     handleResolvedUrl(.ton)
                 case "importstickers":

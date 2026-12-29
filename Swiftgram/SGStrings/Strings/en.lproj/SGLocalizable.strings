@@ -1,8 +1,18 @@
+"Telescope.PaidMediaConflict" = "Round videos cannot be sold as paid media. Turn off “Send as Round Video” or remove the media price, then try again.";
+
+"TelegramAds.Label" = "Telegram Ad";
+"TelegramAds.RecommendedLabel" = "%@ · Telegram Ad";
+"TelegramAds.About" = "About Telegram Ads";
+"TelegramAds.Disclosure" = "This ad is delivered through Telegram’s ad platform. Swiftgram didn’t add it, and Telegram doesn’t allow Swiftgram to remove it.";
+"TelegramAds.ChannelTerms" = "The [Telegram API Terms](https://core.telegram.org/api/terms#3-advertising-amp-monetization) require all third-party clients like Swiftgram to display official sponsored messages in Telegram channels. Apps that violate these terms may be removed from the App Store.";
+
 "Settings.ContentSettings" = "Content Settings";
 
 "Settings.Tabs.Header" = "TABS";
 "Settings.Tabs.HideTabBar" = "Hide Tab bar";
 "Settings.Tabs.ShowContacts" = "Show Contacts Tab";
+"Settings.Tabs.ShowNews" = "Show Feed Tab";
+"Settings.Tabs.HideNews" = "Hide Feed Tab";
 "Settings.Tabs.ShowNames" = "Show Tab Names";
 "Settings.Tabs.SearchButton" = "Search Button";
 "Settings.Tabs.WideTabBar" = "Wide Tab bar";
@@ -51,13 +61,8 @@
 "Settings.Translation.Backend.system" = "System";
 "Settings.Translation.Backend.Notice" = "Swiftgram will fallback to %@ if selected translation service is not available.";
 
-"Settings.Transcription.Header" = "VOICE-TO-TEXT";
-"Settings.Transcription.Backend" = "Service";
-/* Do not translate */
-"Settings.Transcription.Backend.default" = "Telegram";
-/* Do not translate */
-"Settings.Transcription.Backend.apple" = "Apple";
-"Settings.Transcription.Backend.Notice" = "Swiftgram will fallback to %@ if selected transcription service is not available.";
+"Settings.Transcription.Title" = "Voice-to-Text";
+"Settings.Transcription.Unavailable" = "On-device transcription and language downloads aren't available right now.";
 
 "Stories.Warning.Author" = "Author";
 "Stories.Warning.ViewStory" = "View Story?";
@@ -91,6 +96,8 @@
 
 "Settings.ShowRegDate" = "Show Registration Date";
 "Settings.ShowRegDate.Notice" = "The registration date is approximate.";
+
+"Settings.ShowJoinDate" = "Show Chat Join Date";
 
 "Settings.SendWithReturnKey" = "Send with \"return\" key";
 "Settings.HidePhoneInSettingsUI" = "Hide Phone in Settings";
@@ -146,13 +153,19 @@
 "Settings.DefaultEmojisFirst" = "Standard emojis first";
 "Settings.DefaultEmojisFirst.Notice" = "Show standard emojis before premium in emoji keyboard";
 
-/* Date when chat was created. "created: 24 May 2016" */
-"Chat.Created" = "created: %@";
-
-/* Date when user joined the chat. "Joined Swiftgram Chat" */
-"Chat.JoinedDateTitle" = "Joined %@";
+"Chat.Created.Label" = "created";
+"Chat.Created.Copied" = "Creation date copied";
+/* Joined a chat. "joined Swiftgram Chat" */
+"Chat.JoinedDateTitle" = "joined %@";
+"Chat.JoinedDate.Copied" = "Join date copied";
 /* Date when user registered in Telegram. Will be shown like "Registered\n24 May 2016" */
-"Chat.RegDate" = "Registered";
+"Chat.RegDate" = "registered";
+"Chat.RegDate.Copied" = "Registration date copied";
+
+"Chat.ID" = "id";
+"Chat.ID.Copy" = "Copy ID";
+"Chat.ID.Copied" = "ID copied";
+"Chat.DataCenter.LearnMore" = "Learn more about Telegram Data Centers";
 
 "Settings.messageDoubleTapActionOutgoingEdit" = "Double-tap to edit message";
 
@@ -179,6 +192,9 @@
 
 "Settings.swipeForVideoPIP" = "Video PIP with Swipe";
 "Settings.swipeForVideoPIP.Notice" = "If enabled, swiping video will open it in Picture-in-Picture mode.";
+"Settings.videoControlsInFooter" = "Bottom Video Controls";
+"Settings.CombinedMediaViewer" = "Combined Media Viewer";
+"Settings.CombinedMediaViewer.Notice" = "Swipe between photos, videos and GIFs together when opening media in a chat.";
 
 "SessionBackup.Title" = "Accounts Backup";
 "SessionBackup.Sessions.Title" = "Sessions";
@@ -198,6 +214,9 @@
 "SessionBackup.RemoveFromApp.Title" = "Remove account from App?";
 "SessionBackup.RemoveFromApp.Text" = "%@ session WILL BE REMOVED from Swiftgram! Session will remain active, so you can restore it later.";
 "SessionBackup.Notice" = "Sessions are encrypted and stored in the device Keychain. Sessions never leave your device.\n\nIMPORTANT: To restore sessions on a new device or after an OS reset, you MUST enable encrypted backups, otherwise Keychain won't be transfered.\n\nNOTE: Sessions may still be revoked by Telegram or from another device.";
+
+"AuthorizationError.Notice" = "Telegram logged out current session.";
+"AuthorizationError.PossibleReasons" = "Telegram does not provide the reason, but it may happen due to frequent IP/VPN change or session termination from another device.";
 
 "MessageFilter.Title" = "Message Filter";
 "MessageFilter.SubTitle" = "Remove distractions and reduce visibility of messages containing keywords below.\nKeywords are case-sensitive.";
@@ -278,3 +297,4 @@
 "Settings.NY.Style.snow" = "Snow";
 "Settings.NY.Style.lightning" = "Lightning";
 "Settings.NY.Notice" = "Available for a limited time only!";
+"Settings.HideAccountInNotifications" = "Hide Account in Notifications";

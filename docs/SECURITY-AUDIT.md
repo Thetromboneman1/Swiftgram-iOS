@@ -30,6 +30,7 @@ The source is still pre-release. Signed Debug and Release device builds, profile
 - Local Bazel operations run through a process-group memory guard. It terminates only the guarded build group when measured RSS exceeds the configured limit.
 - The maintained commit-range scan reported zero findings. The complete staged Boneman changed-surface scan also reported zero findings without a baseline.
 - The first full-tree scan reported 1,095 upstream or vendor findings: 1,077 under `third-party`, 11 under `submodules`, 6 under `build-system`, and 1 ignored generated `build-input` path. The generated file was removed. The other 1,094 reviewed file, rule, and line fingerprints are recorded in `.gitleaksignore`; whole vendor directories are not allowlisted. A second full-tree scan against that baseline reported zero new findings.
+- The Swiftgram 13.5.1 merge moved or removed 51 of those lines and brought 22 new ones. All 22 were read: vendored C and Swift identifiers, a lock-file package name, and published test keys. The baseline now holds 1,065 fingerprints (1,044 `third-party`, 17 `submodules`, 4 `build-system`).
 
 ### Translation networking and storage
 

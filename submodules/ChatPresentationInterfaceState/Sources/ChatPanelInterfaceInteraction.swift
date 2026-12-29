@@ -9,6 +9,7 @@ import ContextUI
 import TooltipUI
 import UndoUI
 import TextFormat
+import ChatInterfaceState
 
 public enum ChatLoadingMessageSubject {
     case generic
@@ -20,6 +21,9 @@ public enum ChatFinishMediaRecordingAction {
     case preview
     case pause
     case send(viewOnce: Bool)
+    /// A voice recording turns into dictation: the chat lets go of the recorder without stopping it. The input panel
+    /// holds on to it, feeds what it hears to the speech recognizer, and stops it when the dictation ends.
+    case dictate
 }
 
 public final class ChatPanelInterfaceInteractionStatuses {
@@ -63,6 +67,11 @@ public enum ChatTranslationDisplayType {
 }
 
 public final class ChatPanelInterfaceInteraction {
+    /// Puts `mediaDraft` (or none) in place of the voice draft and `textState` in the field, in one update laid out on
+    /// `transition`: dictation trades a voice draft for its text and back, moving its own pieces on the same transition.
+    /// Set by the chat.
+    public var replaceVoiceDraft: ((_ mediaDraft: ChatInterfaceMediaDraftState?, _ textState: ChatTextInputState, _ transition: ContainedViewLayoutTransition) -> Void)?
+
     public enum OpenSuggestPostMode {
         case `default`
         case editMessage
@@ -115,6 +124,7 @@ public final class ChatPanelInterfaceInteraction {
     public let beginMediaRecording: (Bool) -> Void
     public let finishMediaRecording: (ChatFinishMediaRecordingAction) -> Void
     public let stopMediaRecording: () -> Void
+    public let stopIncomingStreamingMessage: () -> Void
     public let lockMediaRecording: () -> Void
     public let resumeMediaRecording: () -> Void
     public let deleteRecordedMedia: () -> Void
@@ -155,6 +165,8 @@ public final class ChatPanelInterfaceInteraction {
     public let openScheduledMessages: () -> Void
     public let displaySearchResultsTooltip: (ASDisplayNode, CGRect) -> Void
     public let unarchivePeer: () -> Void
+    /// "Not Spam" on the bar of a chat the server marked as spam.
+    public let reportPeerNotSpam: () -> Void
     public let scrollToTop: () -> Void
     public let viewReplies: (EngineMessage.Id?, ChatReplyThreadMessage) -> Void
     public let activatePinnedListPreview: (ASDisplayNode, ContextGesture) -> Void
@@ -248,6 +260,7 @@ public final class ChatPanelInterfaceInteraction {
         beginMediaRecording: @escaping (Bool) -> Void,
         finishMediaRecording: @escaping (ChatFinishMediaRecordingAction) -> Void,
         stopMediaRecording: @escaping () -> Void,
+        stopIncomingStreamingMessage: @escaping () -> Void,
         lockMediaRecording: @escaping () -> Void,
         resumeMediaRecording: @escaping () -> Void,
         deleteRecordedMedia: @escaping () -> Void,
@@ -288,6 +301,7 @@ public final class ChatPanelInterfaceInteraction {
         openScheduledMessages: @escaping () -> Void,
         displaySearchResultsTooltip: @escaping (ASDisplayNode, CGRect) -> Void,
         unarchivePeer: @escaping () -> Void,
+        reportPeerNotSpam: @escaping () -> Void = {},
         scrollToTop: @escaping () -> Void,
         viewReplies: @escaping (EngineMessage.Id?, ChatReplyThreadMessage) -> Void,
         activatePinnedListPreview: @escaping (ASDisplayNode, ContextGesture) -> Void,
@@ -380,6 +394,7 @@ public final class ChatPanelInterfaceInteraction {
         self.beginMediaRecording = beginMediaRecording
         self.finishMediaRecording = finishMediaRecording
         self.stopMediaRecording = stopMediaRecording
+        self.stopIncomingStreamingMessage = stopIncomingStreamingMessage
         self.lockMediaRecording = lockMediaRecording
         self.resumeMediaRecording = resumeMediaRecording
         self.deleteRecordedMedia = deleteRecordedMedia
@@ -420,6 +435,7 @@ public final class ChatPanelInterfaceInteraction {
         self.openScheduledMessages = openScheduledMessages
         self.displaySearchResultsTooltip = displaySearchResultsTooltip
         self.unarchivePeer = unarchivePeer
+        self.reportPeerNotSpam = reportPeerNotSpam
         self.scrollToTop = scrollToTop
         self.viewReplies = viewReplies
         self.activatePinnedListPreview = activatePinnedListPreview
@@ -473,57 +489,7 @@ public final class ChatPanelInterfaceInteraction {
         // MARK: Swiftgram
         self.sgSelectLastWordIfIdle = {
             updateTextInputStateAndMode { current, inputMode in
-                // No changes to current selection
-                if !current.selectionRange.isEmpty {
-                    return (current, inputMode)
-                }
-                
-                let inputText = (current.inputText.mutableCopy() as? NSMutableAttributedString) ?? NSMutableAttributedString()
-                
-                // If text is empty or cursor is at the start, return current state
-                guard inputText.length > 0, current.selectionRange.lowerBound > 0 else {
-                    return (current, inputMode)
-                }
-                
-                let plainText = inputText.string
-                let nsString = plainText as NSString
-                
-                // Create character set for word boundaries
-                let wordBoundaries = CharacterSet.whitespacesAndNewlines
-                
-                // Start from cursor position instead of end of text
-                var endIndex = current.selectionRange.lowerBound - 1
-                
-                // Find last non-whitespace character before cursor
-                while endIndex >= 0 &&
-                      (nsString.substring(with: NSRange(location: endIndex, length: 1)) as NSString)
-                        .rangeOfCharacter(from: wordBoundaries).location != NSNotFound {
-                    endIndex -= 1
-                }
-                
-                // If we only had whitespace before cursor, return current state
-                guard endIndex >= 0 else {
-                    return (current, inputMode)
-                }
-                
-                // Find start of the current word by looking backwards for whitespace
-                var startIndex = endIndex
-                while startIndex > 0 {
-                    let char = nsString.substring(with: NSRange(location: startIndex - 1, length: 1))
-                    if (char as NSString).rangeOfCharacter(from: wordBoundaries).location != NSNotFound {
-                        break
-                    }
-                    startIndex -= 1
-                }
-                
-                // Create range for the word at cursor
-                let wordLength = endIndex - startIndex + 1
-                let wordRange = NSRange(location: startIndex, length: wordLength)
-                
-                // Create new selection range
-                let newSelectionRange = wordRange.location ..< (wordRange.location + wordLength)
-                
-                return (ChatTextInputState(inputText: inputText, selectionRange: newSelectionRange), inputMode)
+                return (sgChatTextInputStateSelectingLastWordIfIdle(current), inputMode)
             }
         }
         self.sgSetNewLine = {
@@ -606,6 +572,7 @@ public final class ChatPanelInterfaceInteraction {
         }, beginMediaRecording: { _ in
         }, finishMediaRecording: { _ in
         }, stopMediaRecording: {
+        }, stopIncomingStreamingMessage: {
         }, lockMediaRecording: {
         }, resumeMediaRecording: {
         }, deleteRecordedMedia: {

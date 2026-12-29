@@ -52,7 +52,20 @@ if [[ "${snapshot}" == false ]]; then
         else
             git cat-file -e "${committed_base}^{commit}"
             git cat-file -e "${committed_head}^{commit}"
-            git diff --check "${committed_base}" "${committed_head}"
+            # When the range brings in Swiftgram history, compare with the newest Swiftgram commit it holds: that
+            # checks every line this fork changes and leaves out the whitespace upstream itself published.
+            whitespace_base="${committed_base}"
+            if [[ -n "${CI_UPSTREAM_SHA:-}" ]]; then
+                [[ "${CI_UPSTREAM_SHA}" =~ ^[0-9a-fA-F]{40}$ ]] || {
+                    echo "repository-policy: CI_UPSTREAM_SHA must be a full commit SHA" >&2
+                    exit 2
+                }
+                upstream_base="$(git merge-base "${committed_head}" "${CI_UPSTREAM_SHA}")"
+                if ! git merge-base --is-ancestor "${upstream_base}" "${committed_base}"; then
+                    whitespace_base="${upstream_base}"
+                fi
+            fi
+            git diff --check "${whitespace_base}" "${committed_head}"
         fi
     elif git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
         git diff --check HEAD^1 HEAD
@@ -162,7 +175,6 @@ from pathlib import Path
 json_paths = [
     Path("versions.json"),
     Path("build-system/appstore-configuration.json"),
-    Path("build-system/appcenter-configuration.json"),
     Path("build-system/template_minimal_development_configuration.json"),
 ]
 for path in json_paths:
@@ -212,10 +224,6 @@ allowed_secret_references = {
         "secrets.GITHUB_TOKEN",
         "secrets.OP_SERVICE_ACCOUNT_TOKEN",
     },
-    # Read-only account review; opens only the Apollo Cloud vault.
-    Path(".github/workflows/review-apple-account.yml"): {
-        "secrets.OP_CLOUD_SIGNING_TOKEN",
-    },
 }
 workflow_paths = set(Path(".github/workflows").glob("*.yml"))
 workflow_paths.update(Path(".github/workflows").glob("*.yaml"))
@@ -246,7 +254,7 @@ fingerprints = [
     for line in Path(".gitleaksignore").read_text(encoding="utf-8").splitlines()
     if line and not line.startswith("#")
 ]
-if len(fingerprints) != 1094 or len(set(fingerprints)) != len(fingerprints):
+if len(fingerprints) != 1065 or len(set(fingerprints)) != len(fingerprints):
     raise SystemExit("repository-policy: Gitleaks baseline count or uniqueness changed without review")
 if any(not re.fullmatch(r"[^:]+:[^:]+:[0-9]+", value) for value in fingerprints):
     raise SystemExit("repository-policy: Gitleaks baseline must contain exact file:rule:line fingerprints")
@@ -254,7 +262,7 @@ prefix_counts = {
     prefix: sum(value.startswith(prefix) for value in fingerprints)
     for prefix in ("third-party/", "submodules/", "build-system/")
 }
-if prefix_counts != {"third-party/": 1077, "submodules/": 11, "build-system/": 6}:
+if prefix_counts != {"third-party/": 1044, "submodules/": 17, "build-system/": 4}:
     raise SystemExit("repository-policy: Gitleaks baseline escaped its reviewed upstream path groups")
 if any(value.startswith("build-input/") for value in fingerprints):
     raise SystemExit("repository-policy: generated build-input must never be baselined")

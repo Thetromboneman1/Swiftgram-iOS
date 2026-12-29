@@ -51,7 +51,11 @@ final class TextProcessingContentComponent: Component {
     let styles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
+    let alwaysUsePeerId: EnginePeer.Id?
+    let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
+    let translateRichMessageId: EngineMessage.Id?
     let shouldDisplayStyleNotice: Bool
     let appliedPromptText: String?
     let copyCurrentResult: (() -> Void)?
@@ -71,7 +75,11 @@ final class TextProcessingContentComponent: Component {
         styles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
+        alwaysUsePeerId: EnginePeer.Id?,
+        initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
+        translateRichMessageId: EngineMessage.Id?,
         shouldDisplayStyleNotice: Bool,
         appliedPromptText: String?,
         copyCurrentResult: (() -> Void)?,
@@ -90,7 +98,11 @@ final class TextProcessingContentComponent: Component {
         self.previewIconFile = previewIconFile
         self.inputText = inputText
         self.initialEditState = initialEditState
+        self.alwaysUsePeerId = alwaysUsePeerId
+        self.initialAlwaysUse = initialAlwaysUse
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
+        self.translateRichMessageId = translateRichMessageId
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.appliedPromptText = appliedPromptText
         self.copyCurrentResult = copyCurrentResult
@@ -128,6 +140,14 @@ final class TextProcessingContentComponent: Component {
 
         private let modeTabs = ComponentView<Empty>()
         private let actionsSection = ComponentView<Empty>()
+        private let alwaysUseSection = ComponentView<Empty>()
+        
+        /// "Always use in this chat": the chat keeps the editor's parameters and rewrites what is sent there with them.
+        private var isAlwaysUseOn = false
+        /// The parameters last saved for the chat, or the ones the editor opened with: only a change is saved.
+        private var lastAlwaysUseSettings: TextProcessingAlwaysUseSettings?
+        private var isAlwaysUseTracking = false
+        private var isAlwaysUseSectionDisplayed = false
         
         private var previewIcon: ComponentView<Empty>?
         private var previewTitle: ComponentView<Empty>?
@@ -188,6 +208,12 @@ final class TextProcessingContentComponent: Component {
             self.fixState.nonPremiumFloodTriggeredUpdated = { [weak self] _ in
                 self?.externalStatesUpdated()
             }
+            self.translateState.parametersUpdated = { [weak self] in
+                self?.alwaysUseParametersUpdated()
+            }
+            self.stylizeState.parametersUpdated = { [weak self] in
+                self?.alwaysUseParametersUpdated()
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -227,6 +253,8 @@ final class TextProcessingContentComponent: Component {
             
             component.externalState.nonPremiumFloodTriggered = self.translateState.nonPremiumFloodTriggered || self.stylizeState.nonPremiumFloodTriggered || self.fixState.nonPremiumFloodTriggered
             
+            self.saveAlwaysUseIfChanged()
+            
             /*#if DEBUG
             component.externalState.nonPremiumFloodTriggered = true
             #endif*/
@@ -256,6 +284,129 @@ final class TextProcessingContentComponent: Component {
             }
         }
         
+        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice. Nil where
+        /// the chat cannot keep them (`chatStyle`: Fix, a prompt style, or nothing that changes the text).
+        private func currentAlwaysUseSettings() -> TextProcessingAlwaysUseSettings? {
+            guard let settings = self.currentEditorSettings(), settings.chatStyle != nil else {
+                return nil
+            }
+            return settings
+        }
+        
+        private func currentEditorSettings() -> TextProcessingAlwaysUseSettings? {
+            guard let component = self.component else {
+                return nil
+            }
+            switch self.currentMode {
+            case .translate:
+                guard let language = self.translateState.result?.language, !language.isEmpty else {
+                    return nil
+                }
+                return TextProcessingAlwaysUseSettings(kind: .translate, language: language, emojify: self.translateState.emojify, style: TextProcessingAlwaysUseSettings.Style(self.translateState.style))
+            case .stylize:
+                var style = self.stylizeState.style
+                if case .prompt = style {
+                    // The prompt is the one applied, not the one being typed.
+                    style = .prompt(component.appliedPromptText ?? "")
+                }
+                return TextProcessingAlwaysUseSettings(kind: .stylize, language: nil, emojify: self.stylizeState.emojify, style: TextProcessingAlwaysUseSettings.Style(style))
+            case .fix:
+                return TextProcessingAlwaysUseSettings(kind: .fix, language: nil, emojify: false, style: .neutral)
+            }
+        }
+        
+        /// What a message sent in this chat goes through with the current parameters, as one line: "→ Formal Spanish",
+        /// "→ Pirate + emoji", "→ Fix grammar".
+        private func alwaysUseSummary(strings: PresentationStrings) -> String? {
+            guard let component = self.component, let settings = self.currentAlwaysUseSettings() else {
+                return nil
+            }
+            let styleReference: TelegramComposeAIMessageMode.StyleReference
+            switch self.currentMode {
+            case .translate:
+                styleReference = self.translateState.style
+            case .stylize:
+                styleReference = self.stylizeState.style
+            case .fix:
+                styleReference = .neutral
+            }
+            var styleTitle: String?
+            switch settings.style {
+            case .standard, .custom:
+                styleTitle = component.styles.first(where: { $0.id == styleReference })?.title
+            case let .prompt(text):
+                let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                styleTitle = text.isEmpty ? nil : "«\(text)»"
+            case .neutral:
+                break
+            }
+
+            var result: String
+            switch settings.kind {
+            case .translate:
+                let language = localizedLanguageName(strings: strings, language: settings.language ?? "", kind: .neutral)
+                if let styleTitle {
+                    result = strings.TextProcessing_AlwaysUseSummaryStyledLanguage(styleTitle, language).string
+                } else {
+                    result = language
+                }
+            case .stylize:
+                if let styleTitle {
+                    result = styleTitle
+                } else if settings.emojify {
+                    return strings.TextProcessing_AlwaysUseSummary(strings.TextProcessing_AlwaysUseSummaryEmoji).string
+                } else {
+                    return nil
+                }
+            case .fix:
+                return strings.TextProcessing_AlwaysUseSummary(strings.TextProcessing_AlwaysUseSummaryFix).string
+            }
+            if settings.emojify {
+                result = strings.TextProcessing_AlwaysUseSummaryWithEmoji(result).string
+            }
+            return strings.TextProcessing_AlwaysUseSummary(result).string
+        }
+        
+        /// A style or emoji choice is saved (and shown under the switch) even when it produces no new result.
+        private func alwaysUseParametersUpdated() {
+            self.saveAlwaysUseIfChanged()
+            if !self.isUpdating {
+                // The switch appearing or going away resizes the sheet, which must not jump.
+                let isDisplayed = self.currentAlwaysUseSettings() != nil
+                self.state?.updated(transition: isDisplayed != self.isAlwaysUseSectionDisplayed ? .spring(duration: 0.4) : .immediate)
+            }
+        }
+        
+        private func storeAlwaysUse(_ settings: TextProcessingAlwaysUseSettings?) {
+            guard let component = self.component, let peerId = component.alwaysUsePeerId else {
+                return
+            }
+            let _ = component.context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: settings?.chatStyle).startStandalone()
+        }
+        
+        /// While the switch is on, the chat follows the editor: a new tab, language, style or emoji choice is saved.
+        private func saveAlwaysUseIfChanged() {
+            guard self.isAlwaysUseOn, self.isAlwaysUseTracking, let settings = self.currentAlwaysUseSettings(), settings != self.lastAlwaysUseSettings else {
+                return
+            }
+            self.lastAlwaysUseSettings = settings
+            self.storeAlwaysUse(settings)
+        }
+        
+        private func setAlwaysUse(_ isOn: Bool) {
+            self.isAlwaysUseOn = isOn
+            if isOn {
+                let settings = self.currentAlwaysUseSettings()
+                self.lastAlwaysUseSettings = settings
+                self.storeAlwaysUse(settings)
+            } else {
+                self.storeAlwaysUse(nil)
+            }
+            if !self.isUpdating {
+                self.state?.updated(transition: .spring(duration: 0.4))
+            }
+        }
+        
         private func requestShareStyle(id: TelegramComposeAIMessageMode.StyleReference) {
             guard let component = self.component else {
                 return
@@ -266,7 +417,7 @@ final class TextProcessingContentComponent: Component {
             guard let slug = style.slug else {
                 return
             }
-            let shareController = component.context.sharedContext.makeShareController(context: component.context, params: ShareControllerParams(
+            let shareController = component.context.sharedContext.makeShareScreen(context: component.context, params: ShareControllerParams(
                 subject: .url("https://t.me/addstyle/\(slug)"),
                 completed: { [weak self] peerIds in
                     Task { @MainActor in
@@ -434,11 +585,11 @@ final class TextProcessingContentComponent: Component {
                 }
                 
                 func takeView() -> ContextControllerTakeViewInfo? {
-                    return ContextControllerTakeViewInfo(containingItem: .view(self.contentView), contentAreaInScreenSpace: UIScreen.main.bounds)
+                    return ContextControllerTakeViewInfo(containingItem: .view(self.contentView), contentAreaInScreenSpace: mainWindowScreenBounds)
                 }
                 
                 func putBack() -> ContextControllerPutBackViewInfo? {
-                    return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: UIScreen.main.bounds)
+                    return ContextControllerPutBackViewInfo(contentAreaInScreenSpace: mainWindowScreenBounds)
                 }
             }
             
@@ -583,6 +734,20 @@ final class TextProcessingContentComponent: Component {
                 switch component.mode {
                 case .edit, .generate:
                     self.currentMode = .stylize
+                    if case .edit = component.mode, let settings = component.initialAlwaysUse {
+                        // The chat's saved parameters: the editor opens on them.
+                        self.isAlwaysUseOn = true
+                        self.lastAlwaysUseSettings = settings
+                        switch settings.kind {
+                        case .translate:
+                            self.currentMode = .translate
+                            self.translateState.restore(language: settings.language, emojify: settings.emojify, style: settings.styleReference)
+                        case .stylize:
+                            self.stylizeState.restore(language: nil, emojify: settings.emojify, style: settings.styleReference)
+                        case .fix:
+                            self.currentMode = .fix
+                        }
+                    }
                 case let .preview(_, _, initialPreview, _, _):
                     self.currentMode = .stylize
                     self.currentStylePreview = initialPreview
@@ -790,7 +955,10 @@ final class TextProcessingContentComponent: Component {
                         items: tabs,
                         search: nil,
                         selectedId: currentModeId,
-                        outerInsets: UIEdgeInsets()
+                        outerInsets: UIEdgeInsets(),
+                        axis: .horizontal,
+                        isCompact: false,
+                        usesSystemLayout: false
                     )),
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 62.0)
@@ -832,7 +1000,7 @@ final class TextProcessingContentComponent: Component {
                     styles: component.styles,
                     externalState: self.translateState,
                     inputText: component.inputText,
-                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages),
+                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, storedLanguage: component.storedTranslationLanguage, richMessageId: component.translateRichMessageId),
                     appliedPrompt: nil,
                     copyAction: component.copyCurrentResult,
                     displayLanguageSelectionMenu: component.displayLanguageSelectionMenu,
@@ -993,9 +1161,10 @@ final class TextProcessingContentComponent: Component {
                             guard let context, let navigationController else {
                                 return
                             }
-                            if let peerInfoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
+                            // No source: this screen has been dismissed.
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { peerInfoController in
                                 navigationController.pushViewController(peerInfoController)
-                            }
+                            })
                         })
                     },
                     requestAnotherPreviewExample: { [weak self] in
@@ -1183,6 +1352,87 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
+            // The switch is there only where the chat can keep the editor's parameters (not on Fix, nor with a prompt).
+            if case .edit = component.mode, component.alwaysUsePeerId != nil, self.currentAlwaysUseSettings() != nil {
+                contentHeight += 24.0
+                var alwaysUseTitleItems: [AnyComponentWithIdentity<Empty>] = [
+                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: environment.strings.TextProcessing_AlwaysUse,
+                            font: Font.regular(17.0),
+                            textColor: theme.list.itemPrimaryTextColor
+                        )),
+                        maximumNumberOfLines: 1
+                    )))
+                ]
+                if let summary = self.alwaysUseSummary(strings: environment.strings) {
+                    alwaysUseTitleItems.append(AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: summary,
+                            font: Font.regular(14.0),
+                            textColor: theme.list.itemSecondaryTextColor
+                        )),
+                        truncationType: .end,
+                        maximumNumberOfLines: 1
+                    ))))
+                }
+                let alwaysUseSectionSize = self.alwaysUseSection.update(
+                    // Laid out at once when it appears, so that only its alpha animates, not its contents growing from zero.
+                    transition: self.isAlwaysUseSectionDisplayed ? transition : .immediate,
+                    component: AnyComponent(ListSectionComponent(
+                        theme: theme,
+                        style: .glass,
+                        header: nil,
+                        footer: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.TextProcessing_AlwaysUseFooter,
+                                font: Font.regular(13.0),
+                                textColor: theme.list.freeTextColor
+                            )),
+                            maximumNumberOfLines: 0
+                        )),
+                        items: [
+                            AnyComponentWithIdentity(id: "alwaysUse", component: AnyComponent(ListActionItemComponent(
+                                theme: theme,
+                                style: .glass,
+                                title: AnyComponent(VStack(alwaysUseTitleItems, alignment: .left, spacing: 2.0)),
+                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.isAlwaysUseOn, action: { [weak self] _ in
+                                    guard let self else {
+                                        return
+                                    }
+                                    self.setAlwaysUse(!self.isAlwaysUseOn)
+                                })),
+                                action: nil
+                            )))
+                        ]
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                )
+                let alwaysUseSectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: alwaysUseSectionSize)
+                self.alwaysUseSection.parentState = state
+                if let alwaysUseSectionView = self.alwaysUseSection.view {
+                    if alwaysUseSectionView.superview == nil {
+                        self.addSubview(alwaysUseSectionView)
+                    }
+                    if self.isAlwaysUseSectionDisplayed {
+                        transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                    } else {
+                        // Appears in place: fades in where it lands, instead of sliding from its previous frame.
+                        alwaysUseSectionView.frame = alwaysUseSectionFrame
+                        alwaysUseSectionView.alpha = 0.0
+                    }
+                    transition.setAlpha(view: alwaysUseSectionView, alpha: 1.0)
+                }
+                self.isAlwaysUseSectionDisplayed = true
+                contentHeight += alwaysUseSectionSize.height
+            } else {
+                self.isAlwaysUseSectionDisplayed = false
+                if let alwaysUseSectionView = self.alwaysUseSection.view {
+                    transition.setAlpha(view: alwaysUseSectionView, alpha: 0.0)
+                }
+            }
+            
             var actionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             if case .translate = component.mode {
                 if let copyTranslation = component.copyCurrentResult {
@@ -1288,6 +1538,14 @@ final class TextProcessingContentComponent: Component {
                 }
             }
 
+            if isFirstTime {
+                // What the editor opened with is not a change: a saved prompt style the editor cannot show stays saved.
+                if self.isAlwaysUseOn {
+                    self.lastAlwaysUseSettings = self.currentAlwaysUseSettings()
+                }
+                self.isAlwaysUseTracking = true
+            }
+
             return CGSize(width: availableSize.width, height: contentHeight)
         }
     }
@@ -1307,9 +1565,12 @@ private final class TextProcessingSheetComponent: Component {
     let context: AccountContext
     let mode: TextProcessingScreen.Mode
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
+    let translateRichMessageId: EngineMessage.Id?
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
+    let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let shouldDisplayStyleNotice: Bool
     let previewIconFile: TelegramMediaFile?
     let copyCurrentResult: ((ComposedRichMessage) -> Void)?
@@ -1319,9 +1580,12 @@ private final class TextProcessingSheetComponent: Component {
         context: AccountContext,
         mode: TextProcessingScreen.Mode,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
+        translateRichMessageId: EngineMessage.Id?,
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
+        initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         shouldDisplayStyleNotice: Bool,
         previewIconFile: TelegramMediaFile?,
         copyCurrentResult: ((ComposedRichMessage) -> Void)?,
@@ -1330,9 +1594,12 @@ private final class TextProcessingSheetComponent: Component {
         self.context = context
         self.mode = mode
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
+        self.translateRichMessageId = translateRichMessageId
         self.initialStyles = initialStyles
         self.inputText = inputText
         self.initialEditState = initialEditState
+        self.initialAlwaysUse = initialAlwaysUse
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.previewIconFile = previewIconFile
         self.copyCurrentResult = copyCurrentResult
@@ -1750,7 +2017,16 @@ private final class TextProcessingSheetComponent: Component {
                         styles: self.styles,
                         inputText: component.inputText,
                         initialEditState: component.initialEditState,
+                        alwaysUsePeerId: {
+                            if case let .edit(saveRestoreStateId, _, _, sendContextActions) = component.mode, sendContextActions != nil {
+                                return saveRestoreStateId
+                            }
+                            return nil
+                        }(),
+                        initialAlwaysUse: component.initialAlwaysUse,
                         ignoredTranslationLanguages: component.ignoredTranslationLanguages,
+                        storedTranslationLanguage: component.storedTranslationLanguage,
+                        translateRichMessageId: component.translateRichMessageId,
                         shouldDisplayStyleNotice: component.shouldDisplayStyleNotice,
                         appliedPromptText: self.appliedPromptText,
                         copyCurrentResult: component.copyCurrentResult != nil ? {
@@ -1766,7 +2042,21 @@ private final class TextProcessingSheetComponent: Component {
                             guard let self else {
                                 return
                             }
-                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: completion)
+                            var effectiveCompletion = completion
+                            if let component = self.component, component.mode.remembersTranslationLanguage {
+                                let accountManager = component.context.sharedContext.accountManager
+                                effectiveCompletion = { language, style in
+                                    completion(language, style)
+                                    // A style picked alone completes with the language shown, which may not be one picked.
+                                    if language == currentLanguage {
+                                        return
+                                    }
+                                    let _ = updateTranslationSettingsInteractively(accountManager: accountManager, { settings in
+                                        return settings.withUpdatedTranslateToLanguage(language)
+                                    }).startStandalone()
+                                }
+                            }
+                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: effectiveCompletion)
                             self.state?.updated(transition: .immediate)
                         },
                         newStyleAdded: { [weak self] style in
@@ -1933,7 +2223,7 @@ private final class TextProcessingSheetComponent: Component {
                         metrics: environmentValue.metrics,
                         deviceMetrics: environmentValue.deviceMetrics,
                         isDisplaying: environmentValue.isVisible,
-                        isCentered: environmentValue.metrics.widthClass == .regular,
+                        isCentered: environmentValue.presentsFloatingPanels,
                         screenSize: availableSize,
                         regularMetricsSize: nil,
                         dismiss: { animated in
@@ -1953,6 +2243,8 @@ private final class TextProcessingSheetComponent: Component {
             
             if self.contentExternalState.nonPremiumFloodTriggered {
                 let sideInset: CGFloat = 8.0
+                // Narrower on a regular-width layout, centred.
+                let toastBand = toastFrame(CGRect(x: sideInset, y: 0.0, width: availableSize.width - sideInset * 2.0, height: 0.0), metrics: environmentValue.metrics)
                 
                 let toast: ComponentView<Empty>
                 var toastTransition = transition
@@ -1988,7 +2280,7 @@ private final class TextProcessingSheetComponent: Component {
                         iconSpacing: 12.0
                     )),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                    containerSize: CGSize(width: toastBand.width, height: availableSize.height)
                 )
                 if let toastView = toast.view {
                     if toastView.superview == nil, let sheetView = self.sheet.view as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
@@ -2001,7 +2293,7 @@ private final class TextProcessingSheetComponent: Component {
                             iconView.playOnce()
                         }
                     }
-                    toastTransition.setFrame(view: toastView, frame: CGRect(origin: CGPoint(x: sideInset, y: availableSize.height - 94.0 - toastSize.height), size: toastSize))
+                    toastTransition.setFrame(view: toastView, frame: CGRect(origin: CGPoint(x: toastBand.minX, y: availableSize.height - 94.0 - toastSize.height), size: toastSize))
                 }
             } else {
                 if let toast = self.toast {
@@ -2016,6 +2308,8 @@ private final class TextProcessingSheetComponent: Component {
             
             if let styleCreatedToastData = self.styleCreatedToastData, !self.contentExternalState.nonPremiumFloodTriggered {
                 let sideInset: CGFloat = 8.0
+                // Narrower on a regular-width layout, centred.
+                let toastBand = toastFrame(CGRect(x: sideInset, y: 0.0, width: availableSize.width - sideInset * 2.0, height: 0.0), metrics: environmentValue.metrics)
                 
                 let styleCreatedToast: ComponentView<Empty>
                 var styleCreatedToastTransition = transition
@@ -2059,7 +2353,7 @@ private final class TextProcessingSheetComponent: Component {
                         iconSpacing: 12.0
                     )),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                    containerSize: CGSize(width: toastBand.width, height: availableSize.height)
                 )
                 if let styleCreatedToastView = styleCreatedToast.view {
                     if styleCreatedToastView.superview == nil, let sheetView = self.sheet.view as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
@@ -2068,7 +2362,7 @@ private final class TextProcessingSheetComponent: Component {
                             styleCreatedToastView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
                         }
                     }
-                    styleCreatedToastTransition.setFrame(view: styleCreatedToastView, frame: CGRect(origin: CGPoint(x: sideInset, y: availableSize.height - 94.0 - styleCreatedToastSize.height), size: styleCreatedToastSize))
+                    styleCreatedToastTransition.setFrame(view: styleCreatedToastView, frame: CGRect(origin: CGPoint(x: toastBand.minX, y: availableSize.height - 94.0 - styleCreatedToastSize.height), size: styleCreatedToastSize))
                 }
             } else {
                 if let styleCreatedToast = self.styleCreatedToast {
@@ -2083,6 +2377,8 @@ private final class TextProcessingSheetComponent: Component {
             
             if let customToastData = self.customToastData, !self.contentExternalState.nonPremiumFloodTriggered, self.styleCreatedToastData == nil {
                 let sideInset: CGFloat = 8.0
+                // Narrower on a regular-width layout, centred.
+                let toastBand = toastFrame(CGRect(x: sideInset, y: 0.0, width: availableSize.width - sideInset * 2.0, height: 0.0), metrics: environmentValue.metrics)
                 
                 let customToast: ComponentView<Empty>
                 var customToastTransition = transition
@@ -2115,7 +2411,7 @@ private final class TextProcessingSheetComponent: Component {
                         iconSpacing: 12.0
                     )),
                     environment: {},
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                    containerSize: CGSize(width: toastBand.width, height: availableSize.height)
                 )
                 if let customToastView = customToast.view {
                     if customToastView.superview == nil, let sheetView = self.sheet.view as? ResizableSheetComponent<ViewControllerComponentContainer.Environment>.View {
@@ -2125,7 +2421,7 @@ private final class TextProcessingSheetComponent: Component {
                         }
                         playOnce.invoke(())
                     }
-                    customToastTransition.setFrame(view: customToastView, frame: CGRect(origin: CGPoint(x: sideInset, y: availableSize.height - 94.0 - customToastSize.height), size: customToastSize))
+                    customToastTransition.setFrame(view: customToastView, frame: CGRect(origin: CGPoint(x: toastBand.minX, y: availableSize.height - 94.0 - customToastSize.height), size: customToastSize))
                 }
             } else {
                 if let customToast = self.customToast {
@@ -2283,11 +2579,15 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     
     private let context: AccountContext
 
+    /// `translateRichMessageId`: the received rich message `inputText` is the page of. Translating it without emojify or
+    /// a style then goes by id through `messages.translateRichMessage`, as the chat's automatic translation and Android
+    /// do: AI compose (`messages.composeRichMessageWithAI`) refuses a long article with `INPUT_TEXT_TOO_LONG`.
     public init(
         context: AccountContext,
         theme: PresentationTheme? = nil,
         mode: Mode,
         inputText: ComposedRichMessage,
+        translateRichMessageId: EngineMessage.Id? = nil,
         copyResult: ((ComposedRichMessage) -> Void)?,
         translateChat: ((String) -> Void)?
     ) async {
@@ -2347,10 +2647,16 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         }
         
         var initialEditState: EditState?
-        if case let .edit(saveRestoreStateId, _, _, _) = mode, let saveRestoreStateId {
+        var initialAlwaysUse: TextProcessingAlwaysUseSettings?
+        if case let .edit(saveRestoreStateId, _, _, sendContextActions) = mode, let saveRestoreStateId {
             initialEditState = await context.engine.data.get(
                 TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingEditingState(peerId: saveRestoreStateId))
             ).get()?.get(EditState.self)
+            if sendContextActions != nil {
+                initialAlwaysUse = await context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: saveRestoreStateId)
+                ).get().flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
+            }
         }
         
         let sharedDataEntries = await context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]).get()
@@ -2367,9 +2673,12 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
                 context: context,
                 mode: mode,
                 ignoredTranslationLanguages: translationSettings.ignoredLanguages ?? [],
+                storedTranslationLanguage: mode.remembersTranslationLanguage ? translationSettings.translateToLanguage : nil,
+                translateRichMessageId: translateRichMessageId,
                 initialStyles: styles,
                 inputText: inputText,
                 initialEditState: initialEditState,
+                initialAlwaysUse: initialAlwaysUse,
                 shouldDisplayStyleNotice: shouldDisplayStyleNotice,
                 previewIconFile: previewIconFile,
                 copyCurrentResult: copyResult,
@@ -2811,5 +3120,17 @@ private final class IncreaseLimitBadgeComponent: Component {
     
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+private extension TextProcessingScreenMode {
+    /// The read-only Translation sheet (a message, a bio, a caption): it opens with the language last picked in its "To"
+    /// menu (`TranslationSettings.translateToLanguage`) and stores a new pick. Translating text being written (the
+    /// composer's input, the editor's Translate tab) leaves that language alone: it is the reader's, not the recipient's.
+    var remembersTranslationLanguage: Bool {
+        if case let .translate(_, applyResult) = self {
+            return applyResult == nil
+        }
+        return false
     }
 }

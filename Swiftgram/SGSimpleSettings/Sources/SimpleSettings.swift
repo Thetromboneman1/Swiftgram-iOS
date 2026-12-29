@@ -25,6 +25,10 @@ public class SGSimpleSettings {
     }
     
     private func migrate() {
+        if !Bundle.main.bundlePath.hasSuffix(".appex"), let defaults = UserDefaults(suiteName: APP_GROUP_IDENTIFIER) {
+            defaults.set(self.sendLargePhotos, forKey: Keys.sendLargePhotos.rawValue)
+            defaults.set(self.outgoingPhotoQuality, forKey: Keys.outgoingPhotoQuality.rawValue)
+        }
         let showRepostToStoryMigrationKey = "migrated_\(Keys.showRepostToStory.rawValue)"
         if let groupUserDefaults = UserDefaults(suiteName: APP_GROUP_IDENTIFIER) {
             if !groupUserDefaults.bool(forKey: showRepostToStoryMigrationKey) {
@@ -96,6 +100,7 @@ public class SGSimpleSettings {
     public enum Keys: String, CaseIterable {
         case hidePhoneInSettings
         case showTabNames
+        case hideNewsTab
         case startTelescopeWithRearCam
         case accountColorsSaturation
         case uploadSpeedBoost
@@ -142,6 +147,7 @@ public class SGSimpleSettings {
         case showDC
         case showCreationDate
         case showRegDate
+        case showJoinDate
         case regDateCache
         case compactChatList
         case chatListLines
@@ -168,8 +174,8 @@ public class SGSimpleSettings {
         case status
         case dismissedSGSuggestions
         case duckyAppIconAvailable
-        case transcriptionBackend
         case translationBackend
+        case translatorLogsExpiration
         case customAppBadge
         case canUseNY
         case nyStyle
@@ -179,6 +185,9 @@ public class SGSimpleSettings {
         case warnOnStoriesOpen
         case showProfileId
         case sendWithReturnKey
+        case videoControlsInFooter
+        case combinedMediaViewer
+        case hideAccountInNotifications
     }
     
     public enum DownloadSpeedBoostValues: String, CaseIterable {
@@ -224,11 +233,6 @@ public class SGSimpleSettings {
         case none
     }
 
-    public enum TranscriptionBackend: String, CaseIterable {
-        case `default`
-        case apple
-    }
-
     public enum TranslationBackend: String, CaseIterable {
         case `default`
         case gtranslate
@@ -257,6 +261,7 @@ public class SGSimpleSettings {
     public static let defaultValues: [String: Any] = [
         Keys.hidePhoneInSettings.rawValue: true,
         Keys.showTabNames.rawValue: true,
+        Keys.hideNewsTab.rawValue: false,
         Keys.startTelescopeWithRearCam.rawValue: false,
         Keys.accountColorsSaturation.rawValue: 100,
         Keys.uploadSpeedBoost.rawValue: false,
@@ -302,6 +307,7 @@ public class SGSimpleSettings {
         Keys.showDC.rawValue: false,
         Keys.showCreationDate.rawValue: true,
         Keys.showRegDate.rawValue: true,
+        Keys.showJoinDate.rawValue: true,
         Keys.regDateCache.rawValue: [:],
         Keys.compactChatList.rawValue: false,
         Keys.chatListLines.rawValue: ChatListLines.defaultValue.rawValue,
@@ -323,8 +329,8 @@ public class SGSimpleSettings {
         Keys.primaryUserId.rawValue: "",
         Keys.dismissedSGSuggestions.rawValue: [],
         Keys.duckyAppIconAvailable.rawValue: true,
-        Keys.transcriptionBackend.rawValue: TranscriptionBackend.default.rawValue,
         Keys.translationBackend.rawValue: TranslationBackend.default.rawValue,
+        Keys.translatorLogsExpiration.rawValue: 0.0,
         Keys.customAppBadge.rawValue: "",
         Keys.canUseNY.rawValue: false,
         Keys.nyStyle.rawValue: NYStyle.default.rawValue,
@@ -333,7 +339,9 @@ public class SGSimpleSettings {
         Keys.hideStories.rawValue: false,
         Keys.warnOnStoriesOpen.rawValue: false,
         Keys.showProfileId.rawValue: true,
-        Keys.sendWithReturnKey.rawValue: false
+        Keys.sendWithReturnKey.rawValue: false,
+        Keys.videoControlsInFooter.rawValue: false,
+        Keys.combinedMediaViewer.rawValue: false,
     ]
     
     public static let groupDefaultValues: [String: Any] = [
@@ -342,6 +350,7 @@ public class SGSimpleSettings {
         Keys.mentionsAndRepliesNotifications.rawValue: MentionsAndRepliesNotificationsSettings.default.rawValue,
         Keys.status.rawValue: 1,
         Keys.showRepostToStoryV2.rawValue: true,
+        Keys.hideAccountInNotifications.rawValue: false,
     ]
     
     @UserDefault(key: Keys.hidePhoneInSettings.rawValue)
@@ -349,6 +358,9 @@ public class SGSimpleSettings {
     
     @UserDefault(key: Keys.showTabNames.rawValue)
     public var showTabNames: Bool
+
+    @UserDefault(key: Keys.hideNewsTab.rawValue)
+    public var hideNewsTab: Bool
     
     @UserDefault(key: Keys.startTelescopeWithRearCam.rawValue)
     public var startTelescopeWithRearCam: Bool
@@ -380,10 +392,22 @@ public class SGSimpleSettings {
     public var localDNSForProxyHost: Bool
     
     @UserDefault(key: Keys.sendLargePhotos.rawValue)
-    public var sendLargePhotos: Bool
+    public var sendLargePhotos: Bool {
+        didSet { UserDefaults(suiteName: APP_GROUP_IDENTIFIER)?.set(self.sendLargePhotos, forKey: Keys.sendLargePhotos.rawValue) }
+    }
     
     @UserDefault(key: Keys.outgoingPhotoQuality.rawValue)
-    public var outgoingPhotoQuality: Int32
+    public var outgoingPhotoQuality: Int32 {
+        didSet { UserDefaults(suiteName: APP_GROUP_IDENTIFIER)?.set(self.outgoingPhotoQuality, forKey: Keys.outgoingPhotoQuality.rawValue) }
+    }
+
+    // Read fresh values across processes; extension-local defaults do not contain the app's preferences.
+    public var sharePhotoSettings: (sendLargePhotos: Bool, quality: Double) {
+        let defaults = UserDefaults(suiteName: APP_GROUP_IDENTIFIER)
+        let large = defaults?.object(forKey: Keys.sendLargePhotos.rawValue) as? Bool ?? false
+        let quality = defaults?.object(forKey: Keys.outgoingPhotoQuality.rawValue) as? NSNumber
+        return (large, Double(min(100, max(0, quality?.intValue ?? 70))) / 100.0)
+    }
 
     @UserDefault(key: Keys.hideStories.rawValue)
     public var hideStories: Bool
@@ -399,6 +423,13 @@ public class SGSimpleSettings {
     
     @UserDefault(key: Keys.disableSwipeToRecordStory.rawValue)
     public var disableSwipeToRecordStory: Bool   
+
+    // Park the story camera swipe without losing the user's saved preference.
+    private static let storyCameraSwipeEnabled = false
+
+    public var allowsStoryCameraSwipe: Bool {
+        return Self.storyCameraSwipeEnabled && !self.disableSwipeToRecordStory
+    }
     
     @UserDefault(key: Keys.quickTranslateButton.rawValue)
     public var quickTranslateButton: Bool
@@ -502,6 +533,9 @@ public class SGSimpleSettings {
     @UserDefault(key: Keys.showRegDate.rawValue)
     public var showRegDate: Bool
 
+    @UserDefault(key: Keys.showJoinDate.rawValue)
+    public var showJoinDate: Bool
+
     public var regDateCache = UserDefaultsBackedDictionary<String, Data>(userDefaultsKey: Keys.regDateCache.rawValue, threadSafe: false)
     
     @UserDefault(key: Keys.compactChatList.rawValue)
@@ -583,11 +617,25 @@ public class SGSimpleSettings {
     @UserDefault(key: Keys.duckyAppIconAvailable.rawValue)
     public var duckyAppIconAvailable: Bool
 
-    @UserDefault(key: Keys.transcriptionBackend.rawValue)
-    public var transcriptionBackend: String
-
     @UserDefault(key: Keys.translationBackend.rawValue)
     public var translationBackend: String
+
+    @UserDefault(key: Keys.translatorLogsExpiration.rawValue)
+    private var translatorLogsExpiration: Double
+
+    public var translatorLogsEnabled: Bool {
+        if self.translatorLogsExpiration > Date().timeIntervalSince1970 {
+            return true
+        }
+        if self.translatorLogsExpiration != 0.0 {
+            self.translatorLogsExpiration = 0.0
+        }
+        return false
+    }
+
+    public func setTranslatorLogsEnabled(_ enabled: Bool) {
+        self.translatorLogsExpiration = enabled ? Date().addingTimeInterval(24.0 * 60.0 * 60.0).timeIntervalSince1970 : 0.0
+    }
 
     @UserDefault(key: Keys.customAppBadge.rawValue)
     public var customAppBadge: String
@@ -603,6 +651,15 @@ public class SGSimpleSettings {
     
     @UserDefault(key: Keys.tabBarSearchEnabled.rawValue)
     public var tabBarSearchEnabled: Bool
+
+    @UserDefault(key: Keys.videoControlsInFooter.rawValue)
+    public var videoControlsInFooter: Bool
+
+    @UserDefault(key: Keys.combinedMediaViewer.rawValue)
+    public var combinedMediaViewer: Bool
+
+    @UserDefault(key: Keys.hideAccountInNotifications.rawValue, userDefaults: UserDefaults(suiteName: APP_GROUP_IDENTIFIER) ?? .standard)
+    public var hideAccountInNotifications: Bool
 }
 
 extension SGSimpleSettings {
@@ -632,10 +689,6 @@ extension SGSimpleSettings {
             appleSystemAvailable: appleSystemAvailable
         )
         return TranslationBackend(rawValue: effectiveValue) ?? .default
-    }
-    
-    public var transcriptionBackendEnum: SGSimpleSettings.TranscriptionBackend {
-        return TranscriptionBackend(rawValue: transcriptionBackend) ?? .default
     }
 }
 

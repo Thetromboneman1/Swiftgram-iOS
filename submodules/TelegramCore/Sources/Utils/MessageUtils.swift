@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import TelegramApi
+internal import TelegramApi
 
 public extension MessageFlags {
     var isSending: Bool {
@@ -8,7 +8,176 @@ public extension MessageFlags {
     }
 }
 
+public struct EphemeralForwardParams {
+    public let botPeerId: PeerId?
+    public let authorId: PeerId?
+    public let sourceId: PeerId?
+    public let sourceMessageId: MessageId?
+    public let inlineBotPeerId: PeerId?
+}
+
+public func ephemeralForwardParams(_ message: Message) -> EphemeralForwardParams? {
+    guard Namespaces.Message.allEphemeral.contains(message.id.namespace) else {
+        return nil
+    }
+
+    var botPeerId: PeerId?
+    if let author = message.author as? TelegramUser, author.botInfo != nil {
+        botPeerId = author.id
+    } else {
+        for attribute in message.attributes {
+            let candidateId: PeerId?
+            if let attribute = attribute as? EphemeralMessageAttribute, attribute.receiverId != 0 {
+                candidateId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(attribute.receiverId))
+            } else if let attribute = attribute as? EphemeralOutgoingMessageAttribute {
+                candidateId = attribute.botPeerId
+            } else {
+                candidateId = nil
+            }
+
+            if let candidateId, let candidate = message.peers[candidateId] as? TelegramUser, candidate.botInfo != nil {
+                botPeerId = candidateId
+                break
+            }
+        }
+    }
+
+    if message.id.namespace == Namespaces.Message.EphemeralLocal {
+        return EphemeralForwardParams(
+            botPeerId: botPeerId,
+            authorId: botPeerId ?? message.author?.id,
+            sourceId: nil,
+            sourceMessageId: nil,
+            inlineBotPeerId: nil
+        )
+    }
+
+    var sourceId: PeerId?
+    var sourceMessageId: MessageId?
+    if let channel = message.peers[message.id.peerId] as? TelegramChannel, case .broadcast = channel.info {
+        sourceId = channel.id
+        sourceMessageId = message.id
+    }
+
+    return EphemeralForwardParams(
+        botPeerId: botPeerId,
+        authorId: botPeerId != nil ? (sourceId ?? message.author?.id) : message.author?.id,
+        sourceId: sourceId,
+        sourceMessageId: sourceMessageId,
+        inlineBotPeerId: botPeerId
+    )
+}
+
+/// The bot a reply to a stored `EphemeralLocal` message is sent to: such a reply is itself an ephemeral message, to
+/// that bot. An incoming message's bot is its author, an outgoing one's its receiver. nil for any other message, and
+/// for an incoming one whose author is not stored: a bot the account never opened sends its ephemeral messages
+/// without its user (`apiEphemeralMessagePeerIds` does not require it), and a reply to them can be neither offered
+/// nor sent.
+public func ephemeralReplyBotPeerId(_ message: Message, accountPeerId: PeerId) -> PeerId? {
+    guard message.id.namespace == Namespaces.Message.EphemeralLocal, message.id.id > 0 else {
+        return nil
+    }
+
+    if message.flags.contains(.Incoming) {
+        guard let authorId = message.author?.id, authorId != accountPeerId else {
+            return nil
+        }
+        return authorId
+    }
+
+    if let attribute = message.attributes.first(where: { $0 is EphemeralMessageAttribute }) as? EphemeralMessageAttribute, attribute.receiverId != 0 {
+        return PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(attribute.receiverId))
+    }
+
+    return nil
+}
+
 public extension Message {
+    var activeEphemeralReplacementMessage: Message? {
+        for attribute in self.attributes {
+            if let attribute = attribute as? EphemeralReplacementMessageAttribute, case .active = attribute.state {
+                return self.associatedMessages[attribute.replacementMessageId]
+            }
+        }
+        return nil
+    }
+
+    var callbackTargetMessageId: MessageId {
+        return self.activeEphemeralReplacementMessage?.id ?? self.id
+    }
+
+    func withAppliedEphemeralReplacementMessage() -> Message {
+        guard let replacementMessage = self.activeEphemeralReplacementMessage else {
+            return self
+        }
+
+        func isReplacementContentAttribute(_ attribute: MessageAttribute) -> Bool {
+            return attribute is TextEntitiesMessageAttribute
+                || attribute is ReplyMarkupMessageAttribute
+                || attribute is RichTextMessageAttribute
+                || attribute is InvertMediaMessageAttribute
+                || attribute is NonPremiumMessageAttribute
+                || attribute is MediaSpoilerMessageAttribute
+                || attribute is ForwardVideoTimestampAttribute
+                || attribute is WebpagePreviewMessageAttribute
+        }
+
+        var attributes = self.attributes.filter { !isReplacementContentAttribute($0) }
+        attributes.append(contentsOf: replacementMessage.attributes.filter(isReplacementContentAttribute))
+
+        var peers = self.peers
+        for (id, peer) in replacementMessage.peers {
+            peers[id] = peer
+        }
+
+        var associatedMessages = self.associatedMessages
+        for (id, message) in replacementMessage.associatedMessages {
+            associatedMessages[id] = message
+        }
+
+        var associatedMessageIds = self.associatedMessageIds
+        for id in replacementMessage.associatedMessageIds where !associatedMessageIds.contains(id) {
+            associatedMessageIds.append(id)
+        }
+
+        var associatedMedia = self.associatedMedia
+        for (id, media) in replacementMessage.associatedMedia {
+            associatedMedia[id] = media
+        }
+
+        var associatedStories = self.associatedStories
+        for (id, story) in replacementMessage.associatedStories {
+            associatedStories[id] = story
+        }
+
+        return Message(
+            stableId: self.stableId,
+            stableVersion: self.stableVersion,
+            id: self.id,
+            globallyUniqueId: self.globallyUniqueId,
+            groupingKey: self.groupingKey,
+            groupInfo: self.groupInfo,
+            threadId: self.threadId,
+            timestamp: self.timestamp,
+            flags: self.flags,
+            tags: self.tags,
+            globalTags: self.globalTags,
+            localTags: self.localTags,
+            customTags: self.customTags,
+            forwardInfo: self.forwardInfo,
+            author: self.author,
+            text: replacementMessage.text,
+            attributes: attributes,
+            media: replacementMessage.media,
+            peers: peers,
+            associatedMessages: associatedMessages,
+            associatedMessageIds: associatedMessageIds,
+            associatedMedia: associatedMedia,
+            associatedThreadInfo: self.associatedThreadInfo,
+            associatedStories: associatedStories
+        )
+    }
+
     var ephemeralOutgoingAttribute: EphemeralOutgoingMessageAttribute? {
         for attribute in self.attributes {
             if let attribute = attribute as? EphemeralOutgoingMessageAttribute {
@@ -402,13 +571,11 @@ public extension Message {
         }
     }
     
-    func isSensitiveContent(platform: String) -> Bool {
-        if let rule = self.restrictedContentAttribute?.rules.first(where: { $0.reason == "sensitive" }) {
-            if rule.platform == "all" || rule.platform == platform {
-                return true
-            }
+    func isSensitiveContent(platform: String, contentSettings: ContentSettings) -> Bool {
+        if let rules = self.restrictedContentAttribute?.rules, rules.containsSensitiveRule(platform: platform, contentSettings: contentSettings) {
+            return true
         }
-        if let peer = self.peers[self.id.peerId], peer.hasSensitiveContent(platform: platform) {
+        if let peer = self.peers[self.id.peerId], peer.hasSensitiveContent(platform: platform, contentSettings: contentSettings) {
             return true
         }
         return false
@@ -432,18 +599,7 @@ public extension Message {
             return nil
         }
         
-        for media in self.media {
-            switch media {
-            case _ as TelegramMediaImage:
-                return nil
-            case let file as TelegramMediaFile:
-                return file.duration
-            default:
-                break
-            }
-        }
-        
-        return nil
+        return mediaTimerDuration(media: self.media)
     }
 }
 
@@ -735,5 +891,18 @@ public extension Message {
             }
         }
         return nil
+    }
+}
+
+public extension Message {
+    /// Whether a notification of this message (the in-app notification banner, a push notification's attachment) shows
+    /// no image of its media, where the bubble's own spoiler and timer covers are absent: media under a spoiler,
+    /// self-destructing media, and paid media. Paid media is hidden even once purchased, when the bubble shows it: a
+    /// notification is for media just received, which is not purchased yet.
+    var hidesMediaInNotifications: Bool {
+        if self.containsSecretMedia || self.media.contains(where: { $0 is TelegramMediaPaidContent }) {
+            return true
+        }
+        return self.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
     }
 }

@@ -15,7 +15,6 @@ import ComponentDisplayAdapters
 import WallpaperBackgroundNode
 import ReactionSelectionNode
 import EntityKeyboard
-import LottieMetal
 import TelegramAnimatedStickerNode
 import AnimatedStickerNode
 import ChatInputTextNode
@@ -210,6 +209,7 @@ final class ChatSendMessageContextScreenComponent: Component {
         private var updateSourcePositionsDisplayLink: SharedDisplayLinkDriver.Link?
         
         private var stableSourceSendButtonFrame: CGRect?
+        private var sourceSendButtonInitialScale: CGFloat?
         
         override init(frame: CGRect) {
             self.backgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
@@ -472,7 +472,14 @@ final class ChatSendMessageContextScreenComponent: Component {
             } else {
                 switch self.presentationAnimationState {
                 case .initial:
-                    sendButtonScale = 0.75
+                    // The copy takes over from the size the source has when the menu opens: usually pressed in, but
+                    // not if the finger lifted while the menu's data was loading and the source has grown back.
+                    if let sourceSendButtonInitialScale = self.sourceSendButtonInitialScale {
+                        sendButtonScale = sourceSendButtonInitialScale
+                    } else {
+                        sendButtonScale = (component.sourceSendButton.asyncdisplaykit_node as? ChatSendMessageActionSheetControllerSourceSendButtonNode)?.sendButtonDisplayScale ?? 0.75
+                        self.sourceSendButtonInitialScale = sendButtonScale
+                    }
                 default:
                     sendButtonScale = 1.0
                 }
@@ -554,6 +561,29 @@ final class ChatSendMessageContextScreenComponent: Component {
                 
                 items.append(.separator)
             }
+            if case let .sendMessage(sendMessage) = component.params, let aiRewrite = sendMessage.aiRewrite {
+                // A setting of the chat rather than a way to send, so it goes first, apart from the sends: while the
+                // chat rewrites what is sent, turning that off; otherwise the AI Editor, once the menu is gone.
+                items.append(.action(ContextMenuActionItem(
+                    id: AnyHashable("aiRewrite"),
+                    text: aiRewrite.isOn ? environment.strings.Chat_SendMessageMenu_AIRewriteTurnOff : environment.strings.Chat_SendMessageMenu_RewriteWithAI,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] _, _ in
+                        guard let self else {
+                            return
+                        }
+                        if aiRewrite.isOn {
+                            aiRewrite.turnOff()
+                        } else {
+                            aiRewrite.open()
+                        }
+                        self.environment?.controller()?.dismiss()
+                    }
+                )))
+                items.append(.separator)
+            }
+            
             switch component.params {
             case let.sendMessage(sendMessage):
                 if !reminders {
@@ -1154,12 +1184,6 @@ final class ChatSendMessageContextScreenComponent: Component {
                                 #else
                                 standaloneReactionAnimation = DirectAnimatedStickerNode()
                                 effectiveScale = 1.4
-                                /*if "".isEmpty {
-                                    standaloneReactionAnimation = DirectAnimatedStickerNode()
-                                    effectiveScale = 1.4
-                                } else {
-                                    standaloneReactionAnimation = LottieMetalAnimatedStickerNode()
-                                }*/
                                 #endif
                                 
                                 standaloneReactionAnimation.isUserInteractionEnabled = false
@@ -1264,7 +1288,10 @@ final class ChatSendMessageContextScreenComponent: Component {
                 case .message, .media:
                     break
                 case .videoMessage:
-                    readyMessageItemFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - messageItemSize.width) * 0.5), y: readySendButtonFrame.maxY - 6.0 - messageItemSize.height), size: messageItemSize)
+                    // Centred in the band beside iPhone Duo's side strip, where the video message camera puts the
+                    // circle this one animates from; equal insets keep it centred on the full width.
+                    let videoBandInsets: (left: CGFloat, right: CGFloat) = environment.safeInsets.left != environment.safeInsets.right ? (environment.safeInsets.left, environment.safeInsets.right) : (0.0, 0.0)
+                    readyMessageItemFrame = CGRect(origin: CGPoint(x: videoBandInsets.left + floor((availableSize.width - videoBandInsets.left - videoBandInsets.right - messageItemSize.width) * 0.5), y: readySendButtonFrame.maxY - 6.0 - messageItemSize.height), size: messageItemSize)
                 }
             }
             
@@ -1378,7 +1405,8 @@ final class ChatSendMessageContextScreenComponent: Component {
                         transition: transition
                     )
                 case .animatedOut:
-                    transition.setAlpha(view: actionsStackNode.view, alpha: 0.0)
+                    // The menu leaves by scale alone, as it came. Its native glass does not follow an alpha animation
+                    // of an ancestor: it vanished on the first frame while the rows were still fading out.
                     transition.setScale(view: actionsStackNode.view, scale: 0.001)
                     
                     messageItemView.animateOut(
@@ -1407,10 +1435,12 @@ final class ChatSendMessageContextScreenComponent: Component {
             }
             
             if let reactionContextNode = self.reactionContextNode {
-                let reactionContextY = environment.statusBarHeight
+                let reactionContextY = environment.fullStatusBarHeight
                 let size = availableSize
                 var reactionsAnchorRect = messageItemFrame
-                if let mediaPreview {
+                if !isMessageVisible {
+                    reactionsAnchorRect.origin.y = actionsStackFrame.minY
+                } else if let mediaPreview {
                     switch mediaPreview.layoutType {
                     case .message, .media:
                         reactionsAnchorRect.size.width += 100.0
@@ -1432,7 +1462,10 @@ final class ChatSendMessageContextScreenComponent: Component {
                     }
                 }
                 transition.setFrame(view: reactionContextNode.view, frame: CGRect(origin: CGPoint(x: 0.0, y: reactionContextY), size: CGSize(width: availableSize.width, height: availableSize.height - reactionContextY)))
-                reactionContextNode.updateLayout(size: size, insets: UIEdgeInsets(), anchorRect: reactionsAnchorRect, centerAligned: false, isCoveredByInput: false, isAnimatingOut: false, transition: transition.containedViewLayoutTransition)
+                // Beside iPhone Duo's side strip (the side insets differ) the effects panel keeps clear of the strip and
+                // its status corner, as the context menu's reactions do; equal insets keep the old full-width clamp.
+                let reactionsSideInsets: (left: CGFloat, right: CGFloat) = environment.safeInsets.left != environment.safeInsets.right ? (environment.safeInsets.left, environment.safeInsets.right) : (0.0, 0.0)
+                reactionContextNode.updateLayout(size: size, insets: UIEdgeInsets(top: 0.0, left: reactionsSideInsets.left, bottom: 0.0, right: reactionsSideInsets.right), anchorRect: reactionsAnchorRect, centerAligned: false, isCoveredByInput: false, isAnimatingOut: false, transition: transition.containedViewLayoutTransition)
                 reactionContextNode.updateIsIntersectingContent(isIntersectingContent: isIntersectingContent, transition: transition.containedViewLayoutTransition)
                 if self.presentationAnimationState.key == .animatedIn && previousAnimationState.key == .initial {
                     reactionContextNode.animateIn(from: reactionsAnchorRect)

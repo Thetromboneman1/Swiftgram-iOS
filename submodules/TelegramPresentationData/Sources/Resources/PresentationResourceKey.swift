@@ -19,6 +19,7 @@ public enum PresentationResourceKey: Int32 {
     case navigationInfoIcon
     case navigationShareIcon
     case navigationSearchIcon
+    case navigationSearchTagIcon
     case navigationCompactSearchIcon
     case navigationCompactSearchWhiteIcon
     case navigationCompactTagsSearchIcon
@@ -408,10 +409,12 @@ public enum PresentationResourceParameterKey: Hashable {
     case chatListBadgeBackgroundMention(CGFloat)
     case badgeBackgroundReactions(CGFloat)
     case badgeBackgroundInactiveReactions(CGFloat)
+    case badgeBackgroundGram(CGFloat, Bool)
     case badgeBackgroundPollVotes(CGFloat)
     case badgeBackgroundInactivePollVotes(CGFloat)
     case chatListBadgeBackgroundInactiveMention(CGFloat)
     case chatListBadgeBackgroundPinned(CGFloat)
+    case sgSearchAdIcon(String) // MARK: Swiftgram
     case badgeBackgroundBorder(CGFloat)
     
     case chatBubbleMediaCorner(incoming: Bool, mainRadius: CGFloat, inset: CGFloat)
@@ -421,6 +424,7 @@ public enum PresentationResourceParameterKey: Hashable {
     
     case chatBubbleLamp(incoming: Bool)
     case chatPsaInfo(color: UInt32)
+    case chatForwardInfoVerifiedIcon(color: UInt32)
     
     case chatMessageCommentsIcon(incoming: Bool)
     case chatMessageCommentsArrowIcon(incoming: Bool)
