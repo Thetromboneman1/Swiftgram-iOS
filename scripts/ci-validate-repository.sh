@@ -212,6 +212,10 @@ allowed_secret_references = {
         "secrets.GITHUB_TOKEN",
         "secrets.OP_SERVICE_ACCOUNT_TOKEN",
     },
+    # Read-only account review; opens only the Apollo Cloud vault.
+    Path(".github/workflows/review-apple-account.yml"): {
+        "secrets.OP_CLOUD_SIGNING_TOKEN",
+    },
 }
 workflow_paths = set(Path(".github/workflows").glob("*.yml"))
 workflow_paths.update(Path(".github/workflows").glob("*.yaml"))
