@@ -74,6 +74,4 @@ extension DocumentCanvasView {
         vc.present(activity, animated: true)
     }
 }
-
-#endif
 #endif
