@@ -87,10 +87,11 @@ Do not commit, upload, or place this directory inside the checkout.
 
 ## Commands
 
-Set the signing directory once if preferred:
+Set the signing directory and the target iPhone once. The device is its name, CoreDevice ID or hardware UDID from `xcrun devicectl list devices`. Keep the ID out of commits:
 
 ```bash
 export SWIFTGRAM_SIGNING_DIR=/absolute/private/swiftgram-signing
+export SWIFTGRAM_DEVICE="My iPhone"
 ```
 
 Validate the full machine, secrets metadata, profiles, and target phone:
@@ -98,7 +99,7 @@ Validate the full machine, secrets metadata, profiles, and target phone:
 ```bash
 scripts/build-local.sh doctor \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --require-device
 ```
 
@@ -121,7 +122,7 @@ Build a signed Debug IPA for the iPhone:
 ```bash
 scripts/build-local.sh debug-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --build-number 1
 ```
 
@@ -130,7 +131,7 @@ Build the release-optimized, development-signed IPA:
 ```bash
 scripts/build-local.sh release-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --build-number 1
 ```
 
@@ -181,7 +182,7 @@ scripts/build-local.sh test
 scripts/build-local.sh simulator
 scripts/build-local.sh release-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C
+  --device "$SWIFTGRAM_DEVICE"
 ```
 
 The release is not complete until the IPA and every embedded extension pass signature, entitlement, provisioning-profile, bundle-identifier, and checksum inspection. See [RELEASE.md](RELEASE.md).
