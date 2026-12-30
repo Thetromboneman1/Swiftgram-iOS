@@ -1,6 +1,6 @@
 import Foundation
 import Postbox
-import TelegramApi
+internal import TelegramApi
 import SwiftSignalKit
 
 func fetchAndUpdateSupplementalCachedPeerData(peerId rawPeerId: PeerId, accountPeerId: PeerId, network: Network, postbox: Postbox) -> Signal<Bool, NoError> {
@@ -515,6 +515,14 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             .withUpdatedMainProfileTab(mappedMainProfileTab)
                                             .withUpdatedSavedMusic(mappedSavedMusic)
                                             .withUpdatedNote(mappedNote)
+                                            .withUpdatedWalletCard(userFullData.walletCard.map(WalletCard.init(apiCard:)))
+                                            .withUpdatedShareTheme(userFullData.shareTheme.flatMap(TelegramShareTheme.init(apiShareTheme:)) ?? .default)
+                                            #if TELEGRAM_BOT_PROFILE_WIDGET_API
+                                            .withUpdatedBotProfileWidget(userFullData.botProfileWidget.map(BotProfileWidget.init(apiWidget:)))
+                                            #else
+                                            // Parked: a widget cached before is dropped at the next refresh.
+                                            .withUpdatedBotProfileWidget(nil)
+                                            #endif
                                             .withUpdatedBotManagerId(botManagerId.flatMap { PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value($0)) })
                                 }
                             })
@@ -584,6 +592,9 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                 if (chatFullFlags & 1 << 7) != 0 {
                                     flags.insert(.canChangeUsername)
                                 }
+                                if (chatFullFlags & 1 << 21) != 0 {
+                                    flags.insert(.hasWelcomeMessages)
+                                }
                                 
                                 var hasScheduledMessages = false
                                 if (chatFullFlags & 1 << 8) != 0 {
@@ -605,7 +616,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                         switch inputCall {
                                         case let .inputGroupCall(inputGroupCallData):
                                             let (id, accessHash) = (inputGroupCallData.id, inputGroupCallData.accessHash)
-                                            updatedActiveCall = CachedChannelData.ActiveCall(id: id, accessHash: accessHash, title: previous.activeCall?.title, scheduleTimestamp: previous.activeCall?.scheduleTimestamp, subscribedToScheduled: previous.activeCall?.subscribedToScheduled ?? false, isStream: previous.activeCall?.isStream)
+                                            updatedActiveCall = CachedChannelData.ActiveCall(fullPeerCallId: id, accessHash: accessHash, previous: previous.activeCall)
                                         case .inputGroupCallSlug, .inputGroupCallInviteMessage:
                                             break
                                         }
@@ -688,7 +699,12 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                     case let .channelFull(channelFullData):
                                         let notifySettings = channelFullData.notifySettings
                                         transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
-                                    case .chatFull, .communityFull:
+                                    case let .communityFull(communityFullData):
+                                        // Optional (flags.3): without it the stored settings stay as they are.
+                                        if let notifySettings = communityFullData.notifySettings {
+                                            transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
+                                        }
+                                    case .chatFull:
                                         break
                                     }
                                     
@@ -740,6 +756,9 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             }
                                             if (flags2 & Int32(1 << 20)) != 0 {
                                                 channelFlags.insert(.paidMessagesAvailable)
+                                            }
+                                            if (flags2 & Int32(1 << 24)) != 0 {
+                                                channelFlags.insert(.hasWelcomeMessages)
                                             }
                                         
                                             let sendAsPeerId = defaultSendAs?.peerId
@@ -882,7 +901,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                                     switch inputCall {
                                                     case let .inputGroupCall(inputGroupCallData):
                                                         let (id, accessHash) = (inputGroupCallData.id, inputGroupCallData.accessHash)
-                                                        updatedActiveCall = CachedChannelData.ActiveCall(id: id, accessHash: accessHash, title: previous.activeCall?.title, scheduleTimestamp: previous.activeCall?.scheduleTimestamp, subscribedToScheduled: previous.activeCall?.subscribedToScheduled ?? false, isStream: previous.activeCall?.isStream)
+                                                        updatedActiveCall = CachedChannelData.ActiveCall(fullPeerCallId: id, accessHash: accessHash, previous: previous.activeCall)
                                                     case .inputGroupCallSlug, .inputGroupCallInviteMessage:
                                                         break
                                                     }
@@ -957,6 +976,7 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                                     .withUpdatedSendPaidMessageStars(mappedSendPaidMessageStars)
                                                     .withUpdatedMainProfileTab(mappedMainProfileTab)
                                                     .withUpdatedGuardBotId(mappedGuardBotId)
+                                                    .withUpdatedShareTheme(channelFullData.shareTheme.flatMap(TelegramShareTheme.init(apiShareTheme:)) ?? .default)
                                             })
                                         
                                             if let minAvailableMessageId = minAvailableMessageId, minAvailableMessageIdUpdated {

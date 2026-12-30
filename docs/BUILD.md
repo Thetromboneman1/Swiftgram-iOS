@@ -17,7 +17,7 @@ The supported release path is `Make.py` plus Bazel. `scripts/build-local.sh` wra
 | Bazel | Repository-pinned 8.4.2, downloaded and checksum-verified by `Make.py` |
 | Free space at audit | 853 GiB |
 
-`versions.json` pins Xcode 26.2. The doctor reports the local 26.6 installation as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use Xcode 26.2 when byte-for-byte parity with Swiftgram's tagged build is required.
+`versions.json` pins Xcode 27.1 since the Swiftgram 13.5.1 merge, so the Xcode 26 installation above (used for 12.9.2) must be updated to Xcode 27 before the next local build. Before that merge it pinned Xcode 26.2. The doctor reports the local 26.6 installation as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use Xcode 26.2 when byte-for-byte parity with Swiftgram's tagged build is required.
 
 No Homebrew package was added for this fork during the environment audit. Existing installations of `gh`, `jq`, `actionlint`, `shellcheck`, `yamllint`, and `gitleaks` were reused.
 
@@ -87,10 +87,11 @@ Do not commit, upload, or place this directory inside the checkout.
 
 ## Commands
 
-Set the signing directory once if preferred:
+Set the signing directory and the target iPhone once. The device is its name, CoreDevice ID or hardware UDID from `xcrun devicectl list devices`. Keep the ID out of commits:
 
 ```bash
 export SWIFTGRAM_SIGNING_DIR=/absolute/private/swiftgram-signing
+export SWIFTGRAM_DEVICE="My iPhone"
 ```
 
 Validate the full machine, secrets metadata, profiles, and target phone:
@@ -98,7 +99,7 @@ Validate the full machine, secrets metadata, profiles, and target phone:
 ```bash
 scripts/build-local.sh doctor \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --require-device
 ```
 
@@ -121,7 +122,7 @@ Build a signed Debug IPA for the iPhone:
 ```bash
 scripts/build-local.sh debug-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --build-number 1
 ```
 
@@ -130,7 +131,7 @@ Build the release-optimized, development-signed IPA:
 ```bash
 scripts/build-local.sh release-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --build-number 1
 ```
 
@@ -181,7 +182,7 @@ scripts/build-local.sh test
 scripts/build-local.sh simulator
 scripts/build-local.sh release-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C
+  --device "$SWIFTGRAM_DEVICE"
 ```
 
 The release is not complete until the IPA and every embedded extension pass signature, entitlement, provisioning-profile, bundle-identifier, and checksum inspection. See [RELEASE.md](RELEASE.md).

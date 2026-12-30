@@ -1,8 +1,16 @@
+"TelegramAds.Label" = "Реклама Telegram";
+"TelegramAds.RecommendedLabel" = "%@ Реклама Telegram";
+"TelegramAds.About" = "О Telegram рекламе";
+"TelegramAds.Disclosure" = "Это объявление показано через рекламную платформу Telegram. Swiftgram не добавлял эту рекламу, а Telegram не разрешает её удалять.";
+"TelegramAds.ChannelTerms" = "По [условиям использования API Telegram](https://core.telegram.org/api/terms#3-advertising-amp-monetization) сторонние приложения, такие как Swiftgram, обязаны показывать официальную рекламу в каналах Telegram. Приложения, нарушающие эти условия, могут быть удалены из App Store.";
+
 "Settings.ContentSettings" = "Настройки контента";
 
 "Settings.Tabs.Header" = "ВКЛАДКИ";
 "Settings.Tabs.HideTabBar" = "Скрыть панель вкладок";
 "Settings.Tabs.ShowContacts" = "Вкладка «Контакты»";
+"Settings.Tabs.ShowNews" = "Вкладка «Новости»";
+"Settings.Tabs.HideNews" = "Скрыть «Новости»";
 "Settings.Tabs.ShowNames" = "Имена вкладок";
 "Settings.Tabs.SearchButton" = "Кнопка поиска";
 "Settings.Tabs.WideTabBar" = "Широкая панель";
@@ -46,13 +54,8 @@
 "Settings.Translation.Backend.system" = "Система";
 "Settings.Translation.Backend.Notice" = "Swiftgram будет использовать %@, если выбранный сервис перевода недоступен.";
 
-"Settings.Transcription.Header" = "ГОЛОС В ТЕКСТ";
-"Settings.Transcription.Backend" = "Сервис";
-/* Do not translate */
-"Settings.Transcription.Backend.default" = "Telegram";
-/* Do not translate */
-"Settings.Transcription.Backend.apple" = "Apple";
-"Settings.Transcription.Backend.Notice" = "Swiftgram будет использовать %@, если выбранный сервис транскрипции недоступен.";
+"Settings.Transcription.Title" = "Голос в текст";
+"Settings.Transcription.Unavailable" = "Расшифровка на устройстве и загрузка языков сейчас недоступны.";
 
 "Stories.Warning.Author" = "Автор";
 "Stories.Warning.ViewStory" = "Просмотреть историю?";
@@ -86,6 +89,8 @@
 
 "Settings.ShowRegDate" = "Показать дату регистрации";
 "Settings.ShowRegDate.Notice" = "Дата регистрации приблизительная.";
+
+"Settings.ShowJoinDate" = "Показать дату вступления в чат";
 
 "Settings.SendWithReturnKey" = "Отправка кнопкой \"Ввод\"";
 "Settings.HidePhoneInSettingsUI" = "Скрыть номер";
@@ -141,12 +146,19 @@
 "Settings.DefaultEmojisFirst.Notice" = "Показывать стандартные эмодзи перед Premium в эмодзи-клавиатуре";
 
 /* Date when chat was created. "created: 24 May 2016" */
-"Chat.Created" = "создан: %@";
+"Chat.Created.Label" = "дата создания";
+"Chat.Created.Copied" = "Дата создания скопирована";
 
 /* Date when user joined the chat. "Joined Swiftgram Chat" */
-"Chat.JoinedDateTitle" = "Присоединился к %@";
+"Chat.JoinedDateTitle" = "дата вступления в %@";
+"Chat.JoinedDate.Copied" = "Дата вступления скопирована";
 /* Date when user registered in Telegram. Will be shown like "Registered\n24 May 2016" */
-"Chat.RegDate" = "Дата регистрации";
+"Chat.RegDate" = "дата регистрации";
+"Chat.RegDate.Copied" = "Дата регистрации скопирована";
+"Chat.ID" = "id";
+"Chat.ID.Copy" = "Копировать ID";
+"Chat.ID.Copied" = "ID скопировано";
+"Chat.DataCenter.LearnMore" = "Подробнее о Датацентрах Telegram";
 
 "Settings.messageDoubleTapActionOutgoingEdit" = "Редактирование двойным тапом";
 
@@ -192,6 +204,9 @@
 "SessionBackup.RemoveFromApp.Title" = "Удалить аккаунт из приложения?";
 "SessionBackup.RemoveFromApp.Text" = "%@ сессия БУДЕТ УДАЛЕНА из Swiftgram! Сессия останется активной, чтобы вы могли восстановить ее позже.";
 "SessionBackup.Notice" = "Сессии шифруются и хранятся в Keychain устройства. Сессии никогда не покидают ваше устройство.\n\nВАЖНО: Чтобы восстановить сессии на новом устройстве или после сброса системы, ОБЯЗАТЕЛЬНО включите шифрование резервных копий ОС, иначе Keychain будет утерян при восстановлении.\n\nПРИМЕЧАНИЕ: Сессии всё ещё могут быть разлогинены самим Telegram или с другого устройства.";
+
+"AuthorizationError.Notice" = "Telegram разлогинил текущую сессию.";
+"AuthorizationError.PossibleReasons" = "Telegram не сообщает причину, но это могло произойти из-за частой смены IP/VPN или завершения сессии с другого устройства.";
 
 "MessageFilter.Title" = "Фильтр сообщений";
 "MessageFilter.SubTitle" = "Убирает отвлекающие факторы и уменьшает видимость сообщений, содержащих ключевые слова ниже.\nКлючевые слова чувствительны к регистру.";
@@ -272,3 +287,5 @@
 "Settings.NY.Style.snow" = "Снег";
 "Settings.NY.Style.lightning" = "Молнии";
 "Settings.NY.Notice" = "Доступны только на ограниченное время!";
+"Settings.videoControlsInFooter" = "Кнопки видео снизу";
+"Settings.HideAccountInNotifications" = "Скрыть аккаунт в уведомлениях";

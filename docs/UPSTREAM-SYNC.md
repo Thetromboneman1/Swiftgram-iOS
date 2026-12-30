@@ -34,6 +34,14 @@ The workflow uses:
 
 The clean tracking branch is updated only when the old tracking tip is an ancestor of the new Swiftgram tip. An upstream history rewrite is RED and requires review.
 
+Swiftgram rewrote its history between 12.9.2 and 13.5.1. That merge was made by hand, taking the old Swiftgram tip as the common ancestor:
+
+```bash
+git merge-tree --write-tree --merge-base=cf8b23beaa upstream/master boneman/main
+```
+
+`upstream/swiftgram` still points at the old history. Moving it to the new one is not a fast-forward, so the sync stays RED until a maintainer moves the branch.
+
 The sync pull request uses `upstream/swiftgram` as its head and `boneman/main` as its base. It is never auto-merged. The workflow uses three commit-bound phases: trusted prepare, exact reusable CI with read-only permissions, and trusted finalize. The validator implementation comes from the maintained automation commit, while the candidate source comes from the exact merge commit. Finalize refuses GREEN if the pull request identity or candidate commit changed after validation.
 
 ## Drift states
@@ -68,6 +76,7 @@ It writes one workflow summary and one 30-day artifact containing Markdown and J
 It has repository-level `contents: read` only and performs two jobs:
 
 1. Repository and translation policy validation on Ubuntu.
+   When a range brings in Swiftgram history, the whitespace check compares with the newest Swiftgram commit in it and the history secret scan leaves out commits already public in Swiftgram. The full-tree secret scan still covers everything.
 2. A focused Bazel XCTest run of `//Swiftgram/BonemanTranslation:BonemanTranslationTests` on macOS. All four expected test classes and a zero-failure aggregate are required.
 
 External actions are pinned to full commit SHAs. The policy job rejects unpinned actions, `pull_request_target`, write-all permissions, workflow secret references, tracked local build input, tracked IPA output, bad submodule state, and translation-boundary network references.

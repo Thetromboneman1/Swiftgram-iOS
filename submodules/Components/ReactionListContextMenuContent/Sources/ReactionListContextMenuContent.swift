@@ -677,7 +677,11 @@ public final class ReactionListContextMenuContent: ContextControllerItemsContent
                 }
                 
                 self.avatarNode.frame = CGRect(origin: CGPoint(x: avatarInset, y: floor((size.height - avatarSize) / 2.0)), size: CGSize(width: avatarSize, height: avatarSize))
-                self.avatarNode.setPeer(context: self.context, theme: presentationData.theme, peer: item.peer, synchronousLoad: true)
+                var overrideImage: AvatarNodeImageOverride?
+                if item.peer.isDeleted {
+                    overrideImage = .deletedIcon
+                }
+                self.avatarNode.setPeer(context: self.context, theme: presentationData.theme, peer: item.peer, overrideImage: overrideImage, synchronousLoad: true)
                 
                 let titleFontSize = presentationData.listsFontSize.baseDisplaySize * 17.0 / 17.0
                 
@@ -690,7 +694,7 @@ public final class ReactionListContextMenuContent: ContextControllerItemsContent
                 
                 var text = ""
                 if let timestamp = item.timestamp {
-                    let dateText = humanReadableStringForTimestamp(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, timestamp: timestamp, alwaysShowTime: true, allowYesterday: true, format: HumanReadableStringFormat(
+                    let dateText = humanReadableStringForTimestamp(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, timestamp: timestamp, alwaysShowTime: true, sgWithSeconds: item.timestampIsReaction /* MARK: Swiftgram: group read dates have no seconds */, allowYesterday: true, format: HumanReadableStringFormat(
                         dateFormatString: { value in
                             return PresentationStrings.FormattedString(string: presentationData.strings.Chat_MessageSeenTimestamp_Date(value).string, ranges: [])
                         },

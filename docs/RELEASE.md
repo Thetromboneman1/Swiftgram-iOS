@@ -34,7 +34,7 @@ Build through the wrapper:
 ```bash
 scripts/build-local.sh release-device \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --build-number "$BUILD_NUMBER"
 ```
 
@@ -91,12 +91,12 @@ Never paste a decoded provisioning profile or unredacted build command into a re
 
 ```bash
 xcrun devicectl device install app \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   "$app_path" \
   --json-output "$install_root/install.json"
 
 xcrun devicectl device process launch \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --terminate-existing \
   com.boneman.swiftgram \
   --json-output "$install_root/launch.json"

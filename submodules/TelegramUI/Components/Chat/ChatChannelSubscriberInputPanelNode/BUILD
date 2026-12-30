@@ -1,5 +1,9 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library")
 
+sgdeps = [
+    "//Swiftgram/SGSimpleSettings:SGSimpleSettings",
+]
+
 swift_library(
     name = "ChatChannelSubscriberInputPanelNode",
     module_name = "ChatChannelSubscriberInputPanelNode",
@@ -9,7 +13,7 @@ swift_library(
     copts = [
         "-warnings-as-errors",
     ],
-    deps = [
+    deps = sgdeps + [
         "//submodules/AsyncDisplayKit",
         "//submodules/Display",
         "//submodules/TelegramCore",
@@ -29,6 +33,10 @@ swift_library(
         "//submodules/TelegramUI/Components/GlassControls",
         "//submodules/Components/BundleIconComponent",
         "//submodules/Components/MultilineTextComponent",
+        "//submodules/ContextUI",
+        "//submodules/TelegramUI/Components/News/NewsFeedSupport",
+        "//submodules/TelegramUI/Components/News/NewsChannelIsland",
+        "//submodules/TelegramUI/Components/Chat/ChatOverscrollIsland",
     ],
     visibility = [
         "//visibility:public",

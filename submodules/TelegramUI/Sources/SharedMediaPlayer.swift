@@ -4,6 +4,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
 import UniversalMediaPlayer
+import AudioFeatureExtraction
 import TelegramAudio
 import AccountContext
 import TelegramUniversalVideoContent
@@ -148,17 +149,27 @@ final class SharedMediaPlayer {
         return self.audioLevelPipe.signal()
     }
     private let audioLevelDisposable = MetaDisposable()
+    /// The item's audio player: its analysis frames are subscribed to on demand only (`audioFeatures`).
+    private let audioPlayerValue = Promise<MediaPlayer?>(nil)
+    var audioFeatures: Signal<[AudioFeatureFrame], NoError> {
+        return self.audioPlayerValue.get()
+        |> mapToSignal { player -> Signal<[AudioFeatureFrame], NoError> in
+            return player?.audioFeatureEvents ?? .never()
+        }
+    }
     
     private var playbackItem: SharedMediaPlaybackItem? {
         didSet {
             if playbackItem != oldValue {
                 switch playbackItem {
                 case let .audio(player):
+                    self.audioPlayerValue.set(.single(player))
                     let audioLevelPipe = self.audioLevelPipe
                     self.audioLevelDisposable.set((player.audioLevelEvents.startStrict(next: { [weak audioLevelPipe] value in
                         audioLevelPipe?.putNext(value)
                     })))
                 default:
+                    self.audioPlayerValue.set(.single(nil))
                     self.audioLevelDisposable.set(nil)
                 }
             }
@@ -376,6 +387,21 @@ final class SharedMediaPlayer {
                     strongSelf.forceAudioToSpeaker = forceAudioToSpeaker
                     strongSelf.playbackItem?.setForceAudioToSpeaker(forceAudioToSpeaker)
                     if !forceAudioToSpeaker {
+                        // A voice or video message is being recorded: the sensor is covered by the user's face
+                        // while speaking, not to ask for playback on the ear speaker. Resuming would push a
+                        // playback audio session on top of the recorder's, and the recorder stops as soon as
+                        // its session is deactivated.
+                        //
+                        // Only the resume is skipped, and the state above is tracked either way. This block is
+                        // edge-triggered on forceAudioToSpeaker, so returning before the assignment would
+                        // strand it at its old value for good: the sensor and the stored value would disagree
+                        // from then on, and the next playback would take the wrong route - the ear speaker
+                        // with the phone in hand, i.e. inaudible. The assignment is safe here because the
+                        // playback holder is inactive while a recorder holds the session, so setOutputMode
+                        // only records the intended mode instead of touching the live session.
+                        if strongSelf.audioSession.getIsRecordingActive() {
+                            return
+                        }
                         if let playbackStateValue = strongSelf._playbackStateValue, case let .item(item) = playbackStateValue, item.status.timestamp < 1.5 {
                             strongSelf.control(.seek(0.0))
                         }

@@ -1,28 +1,20 @@
 import Foundation
 import Postbox
-import TelegramApi
+internal import TelegramApi
 
 
 public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], media: [Media], textEntities: [MessageTextEntity]?, isPinned: Bool) -> (MessageTags, GlobalMessageTags) {
     var isSecret = false
-    var isUnconsumedPersonalMention = false
-    var hasUnseenReactions = false
     var richText: RichTextMessageAttribute?
     for attribute in attributes {
         if let timerAttribute = attribute as? AutoclearTimeoutMessageAttribute {
-            if timerAttribute.timeout > 0 && (timerAttribute.timeout <= 60 || timerAttribute.timeout == viewOnceTimeout) {
+            if timerAttribute.timeout > 0 {
                 isSecret = true
             }
         } else if let timerAttribute = attribute as? AutoremoveTimeoutMessageAttribute {
-            if timerAttribute.timeout > 0 && (timerAttribute.timeout <= 60 || timerAttribute.timeout == viewOnceTimeout) {
+            if timerAttribute.timeout > 0 && isMediaViewTimer(timeout: timerAttribute.timeout, countdownBeginTime: timerAttribute.countdownBeginTime, media: media) {
                 isSecret = true
             }
-        } else if let mentionAttribute = attribute as? ConsumablePersonalMentionMessageAttribute {
-            if !mentionAttribute.consumed {
-                isUnconsumedPersonalMention = true
-            }
-        } else if let attribute = attribute as? ReactionsMessageAttribute, attribute.hasUnseen {
-            hasUnseenReactions = true
         } else if let attribute = attribute as? RichTextMessageAttribute {
             richText = attribute
         }
@@ -31,20 +23,11 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
     var tags = MessageTags()
     var globalTags = GlobalMessageTags()
     
-    if isUnconsumedPersonalMention {
-        tags.insert(.unseenPersonalMessage)
-    }
-    if hasUnseenReactions {
-        tags.insert(.unseenReaction)
-    }
-    
-    if isPinned {
+if isPinned {
         tags.insert(.pinned)
     }
     
-    var hasUnseenPollVotes: Bool = false
-    
-    for attachment in media {
+for attachment in media {
         if let _ = attachment as? TelegramMediaImage {
             if !isSecret {
                 tags.insert(.photoOrVideo)
@@ -116,9 +99,7 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
             tags.insert(.liveLocation)
         } else if let poll = attachment as? TelegramMediaPoll {
             tags.insert(.polls)
-            if poll.results.hasUnseenVotes == true {
-                hasUnseenPollVotes = true
-            }
+            let _ = poll
         }
     }
     if let textEntities = textEntities, !textEntities.isEmpty && !tags.contains(.webPage) {
@@ -134,11 +115,7 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
         }
     }
     
-    if hasUnseenPollVotes {
-        tags.insert(.unseenPollVote)
-    }
-    
-    if let attribute = richText {
+if let attribute = richText {
         //TODO:rewrite to take all media
         for media in attribute.instantPage.allMedia() {
             switch media {
@@ -312,7 +289,11 @@ func apiMessagePeerIds(_ message: Api.Message) -> [PeerId] {
             }
             
             switch action {
-            case .messageActionChannelCreate, .messageActionChatDeletePhoto, .messageActionChatEditPhoto, .messageActionChatEditTitle, .messageActionEmpty, .messageActionPinMessage, .messageActionHistoryClear, .messageActionGameScore, .messageActionPaymentSent, .messageActionPaymentSentMe, .messageActionPhoneCall, .messageActionScreenshotTaken, .messageActionCustomAction, .messageActionBotAllowed, .messageActionSecureValuesSent, .messageActionSecureValuesSentMe, .messageActionContactSignUp, .messageActionGroupCall, .messageActionSetMessagesTTL, .messageActionGroupCallScheduled, .messageActionSetChatTheme, .messageActionChatJoinedByRequest, .messageActionWebViewDataSent, .messageActionWebViewDataSentMe, .messageActionGiftPremium, .messageActionGiftStars, .messageActionTopicCreate, .messageActionTopicEdit, .messageActionSuggestProfilePhoto, .messageActionSetChatWallPaper, .messageActionGiveawayLaunch, .messageActionGiveawayResults, .messageActionBoostApply, .messageActionRequestedPeerSentMe, .messageActionStarGift, .messageActionStarGiftUnique, .messageActionPaidMessagesRefunded, .messageActionPaidMessagesPrice, .messageActionTodoCompletions, .messageActionTodoAppendTasks, .messageActionSuggestedPostApproval, .messageActionGiftTon, .messageActionSuggestedPostSuccess, .messageActionSuggestedPostRefund, .messageActionSuggestBirthday, .messageActionStarGiftPurchaseOffer, .messageActionStarGiftPurchaseOfferDeclined, .messageActionNoForwardsToggle, .messageActionNoForwardsRequest, .messageActionPollAppendAnswer, .messageActionPollDeleteAnswer:
+            case .messageActionChannelCreate, .messageActionChatDeletePhoto, .messageActionChatEditPhoto, .messageActionChatEditTitle, .messageActionEmpty, .messageActionPinMessage, .messageActionHistoryClear, .messageActionGameScore, .messageActionPaymentSent, .messageActionPaymentSentMe, .messageActionPhoneCall, .messageActionScreenshotTaken, .messageActionCustomAction, .messageActionBotAllowed, .messageActionSecureValuesSent, .messageActionSecureValuesSentMe, .messageActionContactSignUp, .messageActionGroupCall, .messageActionSetMessagesTTL, .messageActionGroupCallScheduled, .messageActionSetChatTheme, .messageActionChatJoinedByRequest, .messageActionWebViewDataSent, .messageActionWebViewDataSentMe, .messageActionGiftPremium, .messageActionGiftStars, .messageActionTopicCreate, .messageActionTopicEdit, .messageActionSuggestProfilePhoto, .messageActionSetChatWallPaper, .messageActionGiveawayLaunch, .messageActionGiveawayResults, .messageActionBoostApply, .messageActionRequestedPeerSentMe, .messageActionStarGift, .messageActionStarGiftUnique, .messageActionPaidMessagesRefunded, .messageActionPaidMessagesPrice, .messageActionTodoCompletions, .messageActionTodoAppendTasks, .messageActionSuggestedPostApproval, .messageActionGiftTon, .messageActionGramTransfer, .messageActionWalletTonConnectRequest, .messageActionSuggestedPostSuccess, .messageActionSuggestedPostRefund, .messageActionSuggestBirthday, .messageActionStarGiftPurchaseOffer, .messageActionStarGiftPurchaseOfferDeclined, .messageActionNoForwardsToggle, .messageActionNoForwardsRequest, .messageActionPollAppendAnswer, .messageActionPollDeleteAnswer, .messageActionNoPaidMessagesTokenUsed:
+                    break
+                case .messageActionStarGiftOnchainOffer:
+                    break
+                case .messageActionBotInvite:
                     break
                 case let .messageActionManagedBotCreated(messageActionManagedBotCreated):
                     let botId = messageActionManagedBotCreated.botId
@@ -367,14 +348,16 @@ func apiMessagePeerIds(_ message: Api.Message) -> [PeerId] {
                     if let otherParticipants {
                         result.append(contentsOf: otherParticipants.map(\.peerId))
                     }
-                case let .messageActionNewCreatorPending(messageActionNewCreatorPending):
-                    result.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(messageActionNewCreatorPending.newCreatorId)))
-                case let .messageActionChangeCreator(messageActionChangeCreator):
-                    result.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(messageActionChangeCreator.newCreatorId)))
-                case let .messageActionChangeCommunity(messageActionChangeCommunity):
-                    if let communityId = messageActionChangeCommunity.communityId {
+                case let .messageActionNewCreatorPending(messageActionNewCreatorPendingData):
+                    result.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(messageActionNewCreatorPendingData.newCreatorId)))
+                case let .messageActionChangeCreator(messageActionChangeCreatorData):
+                    result.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(messageActionChangeCreatorData.newCreatorId)))
+                case let .messageActionChangeCommunity(messageActionChangeCommunityData):
+                    if let communityId = messageActionChangeCommunityData.communityId {
                         result.append(PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(communityId)))
                     }
+                case let .messageActionChatJoinedViaCommunity(messageActionChatJoinedViaCommunityData):
+                    result.append(PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(messageActionChatJoinedViaCommunityData.communityId)))
             }
         
             return result
@@ -382,46 +365,13 @@ func apiMessagePeerIds(_ message: Api.Message) -> [PeerId] {
 }
 
 func apiEphemeralMessagePeerIds(_ message: Api.EphemeralMessage) -> [PeerId] {
-    switch message {
-    case let .ephemeralMessage(messageData):
-        let (_, _, fromId, peerId, receiverId, _, _, _, _, _, _, replyTo) = (messageData.flags, messageData.id, messageData.fromId, messageData.peerId, messageData.receiverId, messageData.topMsgId, messageData.date, messageData.message, messageData.entities, messageData.media, messageData.replyMarkup, messageData.replyTo)
-        var result: [PeerId] = []
-
-        func appendUnique(_ peerId: PeerId) {
-            if !result.contains(peerId) {
-                result.append(peerId)
-            }
-        }
-
-        appendUnique(peerId.peerId)
-        appendUnique(fromId.peerId)
-        appendUnique(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(receiverId)))
-        if let replyTo {
-            switch replyTo {
-            case let .messageReplyHeader(messageReplyHeaderData):
-                if let replyToPeerId = messageReplyHeaderData.replyToPeerId {
-                    appendUnique(replyToPeerId.peerId)
-                }
-                if let replyFrom = messageReplyHeaderData.replyFrom {
-                    switch replyFrom {
-                    case let .messageFwdHeader(messageFwdHeaderData):
-                        if let fromId = messageFwdHeaderData.fromId {
-                            appendUnique(fromId.peerId)
-                        }
-                        if let savedFromPeer = messageFwdHeaderData.savedFromPeer {
-                            appendUnique(savedFromPeer.peerId)
-                        }
-                        if let savedFromId = messageFwdHeaderData.savedFromId {
-                            appendUnique(savedFromId.peerId)
-                        }
-                    }
-                }
-            case let .messageReplyStoryHeader(messageReplyStoryHeaderData):
-                appendUnique(messageReplyStoryHeaderData.peer.peerId)
-            }
-        }
-        return result
+    // Only the chat is required. Ephemeral messages are not returned by getDifference,
+    // so a missing sender (e.g. a bot the user never opened, sent via updateShort without
+    // users) must not fail state verification (ReplayRejection.verify, "missing peers"), or the message is lost.
+    if let peerId = message.peerId {
+        return [peerId]
     }
+    return []
 }
 
 func apiMessageAssociatedMessageIds(_ message: Api.Message) -> (replyIds: ReferencedReplyMessageIds, generalIds: [MessageId])? {
@@ -483,15 +433,25 @@ func apiMessageAssociatedMessageIds(_ message: Api.Message) -> (replyIds: Refere
 }
 
 extension StoreMessage {
-    convenience init(apiEphemeralMessage: Api.EphemeralMessage) {
+    convenience init?(apiEphemeralMessage: Api.EphemeralMessage, namespace: MessageId.Namespace? = nil) {
         switch apiEphemeralMessage {
         case let .ephemeralMessage(messageData):
-            let (flags, id, fromId, apiPeerId, receiverId, topMsgId, text, entities, media, replyMarkup, replyTo) = (messageData.flags, messageData.id, messageData.fromId, messageData.peerId, messageData.receiverId, messageData.topMsgId, messageData.message, messageData.entities, messageData.media, messageData.replyMarkup, messageData.replyTo)
-            let peerId = apiPeerId.peerId
-            let authorId = fromId.peerId
+            let (flags, id, fromId, receiverId, topMsgId, text, entities, media, replyMarkup, replyTo, richMessage, anchorMsgId) = (messageData.flags, messageData.id, messageData.fromId, messageData.receiverId, messageData.topMsgId, messageData.message, messageData.entities, messageData.media, messageData.replyMarkup, messageData.replyTo, messageData.richMessage, messageData.anchorMsgId)
+            guard let peerId = apiEphemeralMessage.peerId else {
+                return nil
+            }
+            let isWelcomeTemplate = (flags & (1 << 5)) != 0
+            let authorId = isWelcomeTemplate ? peerId : fromId.peerId
+            let isForwardingDisabled = (flags & (1 << 12)) != 0
+            let anchorMessageId = anchorMsgId.flatMap { id -> MessageId? in
+                guard !isWelcomeTemplate else {
+                    return nil
+                }
+                return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)
+            }
 
             var attributes: [MessageAttribute] = [
-                EphemeralMessageAttribute(receiverId: receiverId)
+                EphemeralMessageAttribute(receiverId: receiverId, isWelcomeTemplate: isWelcomeTemplate, anchorMessageId: anchorMessageId, isForwardingDisabled: isForwardingDisabled)
             ]
             var medias: [Media] = []
 
@@ -525,14 +485,11 @@ extension StoreMessage {
             if let replyTo {
                 switch replyTo {
                 case let .messageReplyHeader(messageReplyHeaderData):
-                    let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption)
+                    let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption, quoteRich) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption, messageReplyHeaderData.quoteRich)
                     let isQuote = (innerFlags & (1 << 9)) != 0
                     let replyNamespace: MessageId.Namespace = (innerFlags & (1 << 13)) != 0 ? Namespaces.Message.EphemeralLocal : Namespaces.Message.Cloud
 
-                    var quote: EngineMessageReplyQuote?
-                    if quoteText != nil || replyMedia != nil {
-                        quote = EngineMessageReplyQuote(text: quoteText ?? "", offset: quoteOffset.flatMap(Int.init), entities: messageTextEntitiesFromApiEntities(quoteEntities ?? []), media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
-                    }
+                    let quote = engineReplyQuote(text: quoteText, entities: quoteEntities, offset: quoteOffset, rich: quoteRich, media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
 
                     if let replyToMsgId {
                         let replyPeerId = replyToPeerId?.peerId ?? peerId
@@ -560,16 +517,33 @@ extension StoreMessage {
             if let replyMarkup {
                 attributes.append(ReplyMarkupMessageAttribute(apiMarkup: replyMarkup))
             }
+            if let richMessage {
+                attributes.append(RichTextMessageAttribute(apiRichMessage: richMessage))
+            }
+            if (flags & (1 << 7)) != 0 {
+                attributes.append(InvertMediaMessageAttribute())
+            }
 
             var date = messageData.date
             var storeFlags = StoreMessageFlags()
-            if (flags & (1 << 0)) == 0 {
+            if isWelcomeTemplate || (flags & (1 << 0)) == 0 {
                 storeFlags.insert(.Incoming)
                 date += 1
             }
 
+            let messageNamespace: MessageId.Namespace
+            if let namespace {
+                messageNamespace = namespace
+            } else if anchorMessageId != nil {
+                messageNamespace = Namespaces.Message.EphemeralAnchored
+            } else if isWelcomeTemplate {
+                messageNamespace = Namespaces.Message.WelcomeMessageCloud
+            } else {
+                messageNamespace = Namespaces.Message.EphemeralLocal
+            }
+
             self.init(
-                id: MessageId(peerId: peerId, namespace: Namespaces.Message.EphemeralLocal, id: id),
+                id: MessageId(peerId: peerId, namespace: messageNamespace, id: id),
                 customStableId: nil,
                 globallyUniqueId: nil,
                 groupingKey: nil,
@@ -657,6 +631,12 @@ func textMediaAndExpirationTimerFromApiMedia(_ media: Api.MessageMedia?, _ peerI
                     isSafe: (flags & (1 << 4)) != 0
                 ), nil)
             }
+        case let .messageMediaWidget(messageMediaWidgetData):
+            // The payload is the compressed HTML (`makeData()` copies it out of its per-access `Buffer`); the state is the
+            // bot's text, stored as its UTF-8, and the shared state's hash beside it. The server's flags pass as they are
+            // (widget-sandbox v0.2: the client derives none).
+            let flags = messageMediaWidgetData.flags
+            return (TelegramMediaWidget(width: messageMediaWidgetData.width, height: messageMediaWidgetData.height, payload: messageMediaWidgetData.payload.makeData(), isCopy: (flags & (1 << 0)) != 0, canQuery: (flags & (1 << 1)) != 0, backgroundQuery: (flags & (1 << 2)) != 0, chatData: messageMediaWidgetData.chatData.map { Data($0.utf8) }, publicData: messageMediaWidgetData.publicData.map { Data($0.utf8) }, publicDataHash: messageMediaWidgetData.publicDataHash, widgetId: messageMediaWidgetData.widgetId), nil, nil, nil, nil, nil)
         case .messageMediaUnsupported:
             return (TelegramMediaUnsupported(), nil, nil, nil, nil, nil)
         case .messageMediaEmpty:
@@ -1019,6 +999,12 @@ func messageTextEntitiesFromApiEntities(_ entities: [Api.MessageEntity]) -> [Mes
         case let .messageEntityBankCard(messageEntityBankCardData):
             let (offset, length) = (messageEntityBankCardData.offset, messageEntityBankCardData.length)
             result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .BankCard))
+        case let .messageEntityTonAddress(data):
+            let upperBound = Int(data.offset) + Int(data.length)
+            guard data.offset >= 0, data.length > 0, upperBound <= Int(Int32.max) else {
+                continue
+            }
+            result.append(MessageTextEntity(range: Int(data.offset) ..< upperBound, type: .TonAddress))
         case let .messageEntitySpoiler(messageEntitySpoilerData):
             let (offset, length) = (messageEntitySpoilerData.offset, messageEntitySpoilerData.length)
             result.append(MessageTextEntity(range: Int(offset) ..< Int(offset + length), type: .Spoiler))
@@ -1098,15 +1084,12 @@ extension StoreMessage {
                     var threadMessageId: MessageId?
                     switch replyTo {
                     case let .messageReplyHeader(messageReplyHeaderData):
-                        let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption)
+                        let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption, quoteRich) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption, messageReplyHeaderData.quoteRich)
                         let isForumTopic = (innerFlags & (1 << 3)) != 0
                         
-                        var quote: EngineMessageReplyQuote?
                         let isQuote = (innerFlags & (1 << 9)) != 0
                         
-                        if quoteText != nil || replyMedia != nil {
-                            quote = EngineMessageReplyQuote(text: quoteText ?? "", offset: quoteOffset.flatMap(Int.init), entities: messageTextEntitiesFromApiEntities(quoteEntities ?? []), media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
-                        }
+                        let quote = engineReplyQuote(text: quoteText, entities: quoteEntities, offset: quoteOffset, rich: quoteRich, media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
                         
                         if let replyToMsgId = replyToMsgId {
                             let replyPeerId = replyToPeerId?.peerId ?? peerId
@@ -1383,7 +1366,9 @@ extension StoreMessage {
                     attributes.append(ReactionsMessageAttribute(apiReactions: reactions))
                 }
                 
-                if let replies = replies {
+                // A non-regular message (scheduled, quick reply, ...) has no replies; the server has sent a group's
+                // scheduled message with a large count, which the bubble showed beside the time.
+                if let replies = replies, !Namespaces.Message.allNonRegular.contains(namespace) {
                     let recentRepliersPeerIds: [PeerId]?
                     switch replies {
                     case let .messageReplies(messageRepliesData):
@@ -1500,12 +1485,9 @@ extension StoreMessage {
                     if chatPeerId.peerId.namespace == Namespaces.Peer.CloudChannel, let replyTo {
                         switch replyTo {
                         case let .messageReplyHeader(messageReplyHeaderData):
-                            let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption)
-                            var quote: EngineMessageReplyQuote?
+                            let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption, quoteRich) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption, messageReplyHeaderData.quoteRich)
                             let isQuote = (innerFlags & (1 << 9)) != 0
-                            if quoteText != nil || replyMedia != nil {
-                                quote = EngineMessageReplyQuote(text: quoteText ?? "", offset: quoteOffset.flatMap(Int.init), entities: messageTextEntitiesFromApiEntities(quoteEntities ?? []), media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
-                            }
+                            let quote = engineReplyQuote(text: quoteText, entities: quoteEntities, offset: quoteOffset, rich: quoteRich, media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
 
                             if let replyToMsgId = replyToMsgId {
                                 let replyPeerId = replyToPeerId?.peerId ?? peerId
@@ -1530,12 +1512,9 @@ extension StoreMessage {
                     var threadMessageId: MessageId?
                     switch replyTo {
                     case let .messageReplyHeader(messageReplyHeaderData):
-                        let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption)
-                        var quote: EngineMessageReplyQuote?
+                        let (innerFlags, replyToMsgId, replyToPeerId, replyHeader, replyMedia, replyToTopId, quoteText, quoteEntities, quoteOffset, todoItemId, pollOption, quoteRich) = (messageReplyHeaderData.flags, messageReplyHeaderData.replyToMsgId, messageReplyHeaderData.replyToPeerId, messageReplyHeaderData.replyFrom, messageReplyHeaderData.replyMedia, messageReplyHeaderData.replyToTopId, messageReplyHeaderData.quoteText, messageReplyHeaderData.quoteEntities, messageReplyHeaderData.quoteOffset, messageReplyHeaderData.todoItemId, messageReplyHeaderData.pollOption, messageReplyHeaderData.quoteRich)
                         let isQuote = (innerFlags & (1 << 9)) != 0
-                        if quoteText != nil || replyMedia != nil {
-                            quote = EngineMessageReplyQuote(text: quoteText ?? "", offset: quoteOffset.flatMap(Int.init), entities: messageTextEntitiesFromApiEntities(quoteEntities ?? []), media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
-                        }
+                        let quote = engineReplyQuote(text: quoteText, entities: quoteEntities, offset: quoteOffset, rich: quoteRich, media: textMediaAndExpirationTimerFromApiMedia(replyMedia, peerId).media)
                         
                         if let replyToMsgId = replyToMsgId {
                             let replyPeerId = replyToPeerId?.peerId ?? peerId

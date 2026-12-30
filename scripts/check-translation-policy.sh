@@ -45,12 +45,14 @@ rg --quiet 'testCacheIsBoundedAndUsesRecentAccessForEviction' "${test_root}" \
 core_file="submodules/TelegramCore/Sources/TelegramEngine/Messages/Translate.swift"
 translation_attribute_file="submodules/TelegramCore/Sources/SyncCore/SyncCore_TranslationMessageAttribute.swift"
 engine_file="submodules/TelegramCore/Sources/TelegramEngine/Messages/TelegramEngineMessages.swift"
+backend_file="Swiftgram/SGTranslate/Sources/SGTranslate.swift"
 service_file="submodules/TranslateUI/Sources/Translate.swift"
 screen_file="submodules/TranslateUI/Sources/TranslateScreen.swift"
 chat_file="submodules/TranslateUI/Sources/ChatTranslation.swift"
 outgoing_file="submodules/TelegramUI/Sources/Chat/ChatMessageDisplaySendMessageOptions.swift"
 message_file="submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift"
-controller_file="submodules/TelegramUI/Sources/ChatController.swift"
+controller_file="submodules/TelegramUI/Sources/Chat/ChatControllerOpenTranslateScreen.swift"
+news_file="submodules/TelegramUI/Components/News/NewsScreen/Sources/NewsScreenNode.swift"
 display_node_file="submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift"
 translation_panel_file="submodules/TelegramUI/Components/TranslateHeaderPanelComponent/Sources/ChatTranslationPanelNode.swift"
 settings_file="Swiftgram/SGSettingsUI/Sources/SGSettingsController.swift"
@@ -63,12 +65,14 @@ integration_files=(
     "${core_file}"
     "${translation_attribute_file}"
     "${engine_file}"
+    "${backend_file}"
     "${service_file}"
     "${screen_file}"
     "${chat_file}"
     "${outgoing_file}"
     "${message_file}"
     "${controller_file}"
+    "${news_file}"
     "${display_node_file}"
     "${translation_panel_file}"
     "${settings_file}"
@@ -155,21 +159,22 @@ strict_local_files=(
     "${outgoing_file}"
     "${message_file}"
 )
-direct_network_pattern='URLSession|URLRequest|URLProtocol|NSURLConnection|CFNetwork|NWConnection|https?://|DeepL|OpenAI'
+direct_network_pattern='URLSession|URLRequest|URLProtocol|NSURLConnection|CFNetwork|NWConnection|https?://|DeepL|\bOpenAI\b'
 if rg --line-number --ignore-case "${direct_network_pattern}" "${strict_local_files[@]}"; then
     fail "an Apple translation UI integration file references a network or cloud translation surface"
 fi
 
 python3 - \
     "${core_file}" \
-    "${engine_file}" \
+    "${backend_file}" \
     "${service_file}" \
     "${chat_file}" \
     "${outgoing_file}" \
     "${message_file}" \
     "${screen_file}" \
     "${controller_file}" \
-    "${display_node_file}" <<'PY'
+    "${display_node_file}" \
+    "${news_file}" <<'PY'
 import re
 import sys
 from pathlib import Path
@@ -190,7 +195,7 @@ def section(text: str, start: str, end: str, label: str) -> str:
 
 
 core = load(sys.argv[1])
-engine = load(sys.argv[2])
+backend = load(sys.argv[2])
 service = load(sys.argv[3])
 chat = load(sys.argv[4])
 outgoing = load(sys.argv[5])
@@ -198,6 +203,7 @@ message = load(sys.argv[6])
 screen = load(sys.argv[7])
 controller = load(sys.argv[8])
 display_node = load(sys.argv[9])
+news = load(sys.argv[10])
 
 cloud_pattern = re.compile(
     r"URLSession|URLRequest|URLProtocol|NSURLConnection|CFNetwork|NWConnection|"
@@ -217,7 +223,7 @@ def require_local(section_text: str, label: str) -> None:
 peer_function = section(
     core,
     "private func _internal_translateMessagesByPeerId",
-    "func _internal_translateMessagesViaText",
+    "func _internal_togglePeerMessagesTranslationHidden",
     "message translation function",
 )
 local_branch = section(
@@ -235,37 +241,57 @@ if peer_function.find("if localOnly {") > peer_function.find("account.network.re
     raise SystemExit("translation-policy: local-only message return occurs after a network call")
 
 via_text_function = section(
-    core,
+    backend,
     "func _internal_translateMessagesViaText",
-    "func _internal_togglePeerMessagesTranslationHidden",
+    "func sgTranslateRawText",
     "via-text translation function",
 )
 via_local_branch = section(
     via_text_function,
-    "if localOnly {",
+    "if SGSimpleSettings.shared.translationBackendEnum == .system {",
     "var listOfSignals",
     "local-only via-text branch",
 )
 if "return _internal_translateTextsLocally" not in via_local_branch:
     raise SystemExit("translation-policy: local-only via-text branch does not return through the Apple service")
 require_local(via_local_branch, "local-only via-text branch")
-if re.search(r"_internal_translate\(", via_local_branch, re.I):
+if re.search(r"_internal_translate\(|sgGTranslate|sgTranslateRawText", via_local_branch, re.I):
     raise SystemExit("translation-policy: local-only via-text branch references a non-local translation route")
-if via_text_function.find("if localOnly {") > via_text_function.find("gtranslate"):
-    raise SystemExit("translation-policy: local-only via-text return occurs after Google translation")
+if via_text_function.find("translationBackendEnum == .system") > via_text_function.find("sgTranslateRawText("):
+    raise SystemExit("translation-policy: local-only via-text return occurs after a cloud translation")
+
+# The raw-text path takes the caller's `forceGTranslate`: the system backend must return before it is read.
+raw_text_function = section(
+    backend,
+    "func sgTranslateRawText",
+    "extension TelegramEngine.Messages {",
+    "raw-text translation function",
+)
+raw_system_branch = section(
+    raw_text_function,
+    "if backend == .system {",
+    "if forceGTranslate",
+    "raw-text system branch",
+)
+for required in ("engineExperimentalInternalTranslationService", "return .fail(.generic)"):
+    if required not in raw_system_branch:
+        raise SystemExit(f"translation-policy: raw-text system branch is missing {required}")
+require_local(raw_system_branch, "raw-text system branch")
+if re.search(r"_internal_translate\(", raw_system_branch, re.I):
+    raise SystemExit("translation-policy: raw-text system branch references a non-local translation route")
 
 wrapper_starts = (
-    "private func sgWrappedTranslateSingle",
-    "private func sgWrappedTranslateMultiple",
+    "func sgWrappedTranslateSingle",
+    "func sgWrappedTranslateMultiple",
 )
 for index, function_name in enumerate(wrapper_starts):
     if index + 1 < len(wrapper_starts):
-        wrapper = section(engine, function_name, wrapper_starts[index + 1], function_name)
+        wrapper = section(backend, function_name, wrapper_starts[index + 1], function_name)
     else:
-        start_index = engine.find(function_name)
+        start_index = backend.find(function_name)
         if start_index < 0:
             raise SystemExit(f"translation-policy: missing {function_name}")
-        wrapper = engine[start_index:]
+        wrapper = backend[start_index:]
     system_case = section(wrapper, "case .system:", "case .default:", f"{function_name} system case")
     if ".fail(.generic)" not in system_case:
         raise SystemExit(f"translation-policy: {function_name} can fall through from Apple to cloud")
@@ -350,6 +376,17 @@ for required in ("presentTranslateScreen", "replaceText:"):
     if required not in composer_branch:
         raise SystemExit(f"translation-policy: composer Apple branch is missing {required}")
 require_local(composer_branch, "composer Apple translation branch")
+
+news_branch = section(
+    news,
+    "if isAppleTranslationSelected(context: context) {",
+    "let presentationData = self.presentationData",
+    "News Apple translation branch",
+)
+for required in ("presentTranslateScreen", "return"):
+    if required not in news_branch:
+        raise SystemExit(f"translation-policy: News Apple branch is missing {required}")
+require_local(news_branch, "News Apple translation branch")
 PY
 
 echo "translation-policy: PASS"

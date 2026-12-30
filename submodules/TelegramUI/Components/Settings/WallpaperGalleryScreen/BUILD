@@ -12,7 +12,6 @@ swift_library(
     deps = [
         "//submodules/AsyncDisplayKit",
         "//submodules/Display",
-        "//submodules/Postbox",
         "//submodules/TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramPresentationData",
@@ -26,7 +25,6 @@ swift_library(
         "//submodules/WallpaperResources",
         "//submodules/HexColor",
         "//submodules/MergeLists",
-        "//submodules/ShareController",
         "//submodules/GalleryUI",
         "//submodules/CounterControllerTitleView",
         "//submodules/LegacyMediaPickerUI",

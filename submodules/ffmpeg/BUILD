@@ -1,4 +1,6 @@
 
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
 ffmpeg_header_paths = [
     "libavutil/hwcontext.h",
     "libavutil/time.h",
@@ -96,7 +98,6 @@ ffmpeg_header_paths = [
     "libavcodec/codec_par.h",
     "libavcodec/codec_desc.h",
     "libavcodec/videotoolbox.h",
-    "libavcodec/avfft.h",
     "libavcodec/codec.h",
     "libavcodec/packet.h",
     "libavcodec/version_major.h",
@@ -112,6 +113,7 @@ ffmpeg_header_paths = [
     "libswresample/swresample.h",
 ]
 
+# The genrule's archives. `ffmpeg_lib` below lists them again in link order: add a new one there too.
 ffmpeg_libs = [
     "libavutil.a",
     "libavcodec.a",
@@ -264,7 +266,7 @@ genrule(
 
         VARIANT=release
 
-        FFMPEG_VERSION="7.1.1"
+        FFMPEG_VERSION="8.1.2"
 
         if [ "$(TARGET_CPU)" == "ios_arm64" ]; then
             BUILD_ARCH="arm64"
@@ -302,7 +304,13 @@ genrule(
 
 cc_library(
     name = "ffmpeg_lib",
-    srcs = ffmpeg_libs,
+    # Each archive before the ones it calls: GNU ld (Linux) reads archives once, in order, so libavutil last.
+    srcs = [
+        "libavformat.a",
+        "libavcodec.a",
+        "libswresample.a",
+        "libavutil.a",
+    ],
     visibility = [
         "//visibility:public",
     ]

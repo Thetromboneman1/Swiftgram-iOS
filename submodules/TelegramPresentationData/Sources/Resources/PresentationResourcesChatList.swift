@@ -234,6 +234,23 @@ public struct PresentationResourcesChatList {
             return generateScaledImage(image: generateTintedImage(image: UIImage(bundleImageName: "Chat List/PollVotesBadgeIcon"), color: theme.chatList.unreadBadgeActiveBackgroundColor), size: CGSize(width: diameter, height: diameter), opaque: false)
         })
     }
+
+    public static func badgeBackgroundGram(_ theme: PresentationTheme, diameter: CGFloat, inactive: Bool) -> UIImage? {
+        return theme.image(PresentationResourceParameterKey.badgeBackgroundGram(diameter, inactive), { theme in
+            let color = inactive ? theme.chatList.unreadBadgeInactiveBackgroundColor : theme.chatList.unreadBadgeActiveBackgroundColor
+            return generateImage(CGSize(width: diameter, height: diameter), contextGenerator: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+
+                if let background = generateTintedImage(image: UIImage(bundleImageName: "Chat List/GramIconBackground"), color: color), let cgImage = background.cgImage {
+                    context.draw(cgImage, in: CGRect(origin: .zero, size: size))
+                }
+                
+                if let foreground = UIImage(bundleImageName: "Chat List/GramIconForeground"), let cgImage = foreground.cgImage {
+                    context.draw(cgImage, in: CGRect(origin: .zero, size: size))
+                }
+            })
+        })
+    }
     
     public static func badgeBackgroundInactivePollVotes(_ theme: PresentationTheme, diameter: CGFloat) -> UIImage? {
         return theme.image(PresentationResourceParameterKey.badgeBackgroundInactivePollVotes(diameter), { theme in
@@ -644,8 +661,11 @@ public struct PresentationResourcesChatList {
     }
     
     public static func searchAdIcon(_ theme: PresentationTheme, strings: PresentationStrings) -> UIImage? {
-        return theme.image(PresentationResourceKey.searchAdIcon.rawValue, { theme in
-            let titleString = NSAttributedString(string: strings.ChatList_Search_Ad, font: Font.regular(11.0), textColor: theme.list.itemAccentColor, paragraphAlignment: .center)
+        // MARK: Swiftgram
+        let title = strings.sgTelegramAdLabel
+        return theme.image(.sgSearchAdIcon(title), { theme in
+            let titleString = NSAttributedString(string: title, font: Font.regular(11.0), textColor: theme.list.itemAccentColor, paragraphAlignment: .center)
+            //
             let stringRect = titleString.boundingRect(with: CGSize(width: 200.0, height: 20.0), options: .usesLineFragmentOrigin, context: nil)
             
             return generateImage(CGSize(width: floor(stringRect.width) + 18.0, height: 15.0), rotatedContext: { size, context in

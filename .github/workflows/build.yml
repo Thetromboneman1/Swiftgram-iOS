@@ -110,6 +110,17 @@ jobs:
           tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/ripgrep-${RIPGREP_VERSION}-x86_64-unknown-linux-musl" >> "${GITHUB_PATH}"
 
+      - name: Fetch the public Swiftgram history
+        id: upstream
+        working-directory: ${{ inputs.trusted_validator_ref != '' && 'candidate' || '.' }}
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          git fetch --quiet --no-tags https://github.com/Swiftgram/Telegram-iOS.git \
+            +refs/heads/master:refs/ci/swiftgram-upstream
+          echo "sha=$(git rev-parse refs/ci/swiftgram-upstream)" >> "${GITHUB_OUTPUT}"
+
       - name: Validate repository and translation privacy boundary
         working-directory: ${{ inputs.trusted_validator_ref != '' && 'candidate' || '.' }}
         env:
@@ -117,6 +128,7 @@ jobs:
           CI_COMMITTED_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
+          CI_UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
           VALIDATOR_PATH: ${{ inputs.trusted_validator_ref != '' && '../scripts/ci-validate-repository.sh' || 'scripts/ci-validate-repository.sh' }}
         run: "${VALIDATOR_PATH}"
 
@@ -137,6 +149,7 @@ jobs:
           MEMORY_GUARD_PATH: ${{ inputs.trusted_validator_ref != '' && '../scripts/run-with-memory-guard.py' || 'scripts/run-with-memory-guard.py' }}
           SCAN_BASE_SHA: ${{ inputs.base_sha || github.event.pull_request.base.sha || github.event.before }}
           SCAN_HEAD_SHA: ${{ inputs.head_sha || github.event.pull_request.head.sha || github.sha }}
+          UPSTREAM_SHA: ${{ steps.upstream.outputs.sha }}
         run: |
           set -euo pipefail
           python3 "${MEMORY_GUARD_PATH}" \
@@ -157,6 +170,8 @@ jobs:
           else
             log_range="HEAD"
           fi
+          # Every commit that is not already in public Swiftgram history. The scan above covers the whole merged tree.
+          log_range="${log_range} ^${UPSTREAM_SHA}"
           python3 "${MEMORY_GUARD_PATH}" \
             --max-process-mib 4096 \
             --max-group-mib 8192 \
@@ -170,64 +185,23 @@ jobs:
 
   translation-tests:
     name: Run Boneman translation tests
-    runs-on: macos-26
-    timeout-minutes: 120
+    # Neither module needs iOS, and GitHub's Xcode 27 Macs are rarely free, so this runs on Linux.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
-      - name: Check out repository and submodules
+      - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
           persist-credentials: false
           ref: ${{ inputs.checkout_ref || github.sha }}
-          submodules: recursive
+          submodules: false
 
-      - name: Show Apple build environment
-        run: |
-          set -euo pipefail
-          sw_vers
-          xcodebuild -version
-
-      - name: Run unsigned-safe translation tests
+      - name: Run the translation and push environment tests
         env:
           GH_TOKEN: ""
           GITHUB_TOKEN: ""
         run: |
           set -euo pipefail
-          ci_configuration="${RUNNER_TEMP}/swiftgram-ci-configuration.json"
-          jq '. + {sg_config: ""}' \
-            build-system/appstore-configuration.json > "${ci_configuration}"
-          chmod 600 "${ci_configuration}"
-          python3 build-system/Make/Make.py \
-            --overrideXcodeVersion \
-            --bazelUserRoot="${RUNNER_TEMP}/bazel-root" \
-            --cacheDir="${RUNNER_TEMP}/bazel-cache" \
-            test \
-            --configurationPath="${ci_configuration}" \
-            --codesigningInformationPath=build-system/fake-codesigning \
-            --target=//Swiftgram/BonemanTranslation:BonemanTranslationTests
-
-          test_log="bazel-testlogs/Swiftgram/BonemanTranslation/BonemanTranslationTests/test.log"
-          test -s "${test_log}"
-          python3 - "${test_log}" <<'PY'
-          import pathlib
-          import re
-          import sys
-
-          text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
-          expected_classes = {
-              "BonemanTranslationPolicyTests",
-              "BonemanTranslationCacheTests",
-              "BonemanTranslationBoundedIndexTests",
-              "BonemanTranslationWorkQueueTests",
-          }
-          missing = sorted(name for name in expected_classes if name not in text)
-          if missing:
-              raise SystemExit(f"Boneman Translation XCTest classes did not execute: {missing}")
-          matches = re.findall(
-              r"Executed\s+([1-9][0-9]*)\s+tests?,\s+with\s+0\s+failures(?:\s+\([0-9]+\s+unexpected\))?",
-              text,
-          )
-          if not matches:
-              raise SystemExit("Boneman Translation XCTest log has no zero-failure execution summary")
-          print(f"Boneman Translation XCTest execution confirmed: {matches[-1]} tests")
-          PY
+          swift --version
+          scripts/test-boneman-modules.sh

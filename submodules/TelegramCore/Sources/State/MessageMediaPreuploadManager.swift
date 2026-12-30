@@ -1,6 +1,7 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import MediaPreuploadRegistry
 
 
 func localIdForResource(_ resource: MediaResource) -> Int64? {
@@ -72,12 +73,7 @@ private final class MessageMediaPreuploadManagerContext {
             context = MessageMediaPreuploadManagerUploadContext()
             self.uploadContexts[id] = context
             context.disposable.set(multipartUpload(network: network, postbox: postbox, source: .custom(source |> map { data in
-                return MediaResourceData(
-                    path: data.path,
-                    offset: 0,
-                    size: data.availableSize,
-                    complete: data.isComplete
-                )
+                return data.mediaResourceData
             }), encrypt: encrypt, tag: tag, hintFileSize: nil, hintFileIsLarge: false, forceNoBigParts: false).start(next: { [weak self] next in
                 queue.async {
                     if let strongSelf = self, let context = strongSelf.uploadContexts[id] {
@@ -161,11 +157,17 @@ private final class MessageMediaPreuploadManagerContext {
 final class MessageMediaPreuploadManager {
     private let impl: QueueLocalObject<MessageMediaPreuploadManagerContext>
 
+    /// Media-level pre-upload: keyed by `MediaId`, parks a CLOUD `EngineMedia`.
+    /// Sits above `impl`'s byte-level contexts — a media context's byte step goes through
+    /// `upload(...)`, so the two share one transfer wherever `localIdForResource` resolves.
+    let mediaRegistry: PreuploadRegistry<MediaId, EngineMedia>
+
     init() {
         let queue = Queue()
         self.impl = QueueLocalObject<MessageMediaPreuploadManagerContext>(queue: queue, generate: {
             return MessageMediaPreuploadManagerContext(queue: queue)
         })
+        self.mediaRegistry = PreuploadRegistry<MediaId, EngineMedia>(scheduler: QueuePreuploadScheduler(queue: queue))
     }
 
     @discardableResult

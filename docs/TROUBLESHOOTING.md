@@ -5,13 +5,13 @@ Start with the doctor. It reports the actual failing boundary without printing c
 ```bash
 scripts/build-local.sh doctor \
   --signing-dir "$SWIFTGRAM_SIGNING_DIR" \
-  --device 00008130-000E65C008E1401C \
+  --device "$SWIFTGRAM_DEVICE" \
   --require-device
 ```
 
 ## Xcode does not match `versions.json`
 
-The repository pins Xcode 26.2. This Mac currently has Xcode 26.6.
+Since Swiftgram 13.5.1 the repository pins Xcode 27.1, and an Xcode 26 installation cannot build it. The 12.9.2 source pinned Xcode 26.2 and was built with 26.6; the notes below are from that build.
 
 - A newer same-major Xcode is treated as a warning and built with `--overrideXcodeVersion`.
 - A different major version or an older SDK is a failure.
@@ -67,7 +67,7 @@ Inspect CoreDevice state:
 xcrun devicectl list devices
 ```
 
-The target is an iPhone 15 Pro on iOS 26.6 with hardware UDID `00008130-000E65C008E1401C`.
+The target is an iPhone 15 Pro on iOS 26.6. Find its hardware UDID in Xcode under Window > Devices and Simulators, and don't commit it.
 
 A local-network pairing can install and launch while both devices are reachable, but it cannot support a reliable network-disabled translation test because disabling Wi-Fi also drops the developer connection. Connect the iPhone by USB, unlock it, trust the Mac, and leave Developer Mode enabled for the offline test.
 

@@ -1,5 +1,6 @@
 import BonemanTranslation
-import SGSimpleSettings
+import SGSimpleSettings // MARK: Swiftgram
+import SGLogging // MARK: Swiftgram
 import Foundation
 import UIKit
 import Display
@@ -150,6 +151,7 @@ public func effectiveIgnoredTranslationLanguages(context: AccountContext, ignore
     if baseLang.hasSuffix(rawSuffix) {
         baseLang = String(baseLang.dropLast(rawSuffix.count))
     }
+    baseLang = normalizeTranslationLanguage(baseLang) // MARK: Swiftgram
     
     var dontTranslateLanguages = Set<String>()
     if let ignoredLanguages = ignoredLanguages {
@@ -163,8 +165,19 @@ public func effectiveIgnoredTranslationLanguages(context: AccountContext, ignore
     return dontTranslateLanguages
 }
 
-public func normalizeTranslationLanguage(_ code: String) -> String {
+/// The language identifier Apple Translation works with. Unlike TelegramCore's `normalizeTranslationLanguage`, which
+/// settings and the cloud backends use, it keeps the script and region: `zh-Hans` and `zh-Hant` are different languages.
+func appleTranslationLanguageIdentifier(_ code: String) -> String {
     return BonemanTranslationPolicy.canonicalLanguageIdentifier(code)
+}
+
+/// The target language of a translated chat, as its messages' translations are stored and looked up by.
+public func chatTranslationTargetLanguage(context: AccountContext, code: String) -> String {
+    if isAppleTranslationSelected(context: context) {
+        return appleTranslationLanguageIdentifier(code)
+    } else {
+        return normalizeTranslationLanguage(code)
+    }
 }
 
 private func detectedAppleTranslationLanguage(for text: String) -> String? {
@@ -178,7 +191,7 @@ private func detectedAppleTranslationLanguage(for text: String) -> String? {
         .filter { $0.key != .undetermined }
         .sorted(by: { $0.value > $1.value })
         .first
-        .map { normalizeTranslationLanguage($0.key.rawValue) }
+        .map { appleTranslationLanguageIdentifier($0.key.rawValue) }
 }
 
 private func resolvedAppleTranslationLanguage(for text: String, preferredLanguage: String?) -> String? {
@@ -191,18 +204,18 @@ private func resolvedAppleTranslationLanguage(for text: String, preferredLanguag
         return (0x0400 ... 0x052f).contains(Int(scalar.value))
     }
     let cyrillicLanguages: Set<String> = ["be", "bg", "kk", "ky", "mk", "mn", "ru", "sr", "tg", "uk"]
-    if containsCyrillic, let detectedLanguage, ["bg", "kk"].contains(normalizeTranslationLanguage(detectedLanguage)), preferredLanguage == nil {
+    if containsCyrillic, let detectedLanguage, ["bg", "kk"].contains(appleTranslationLanguageIdentifier(detectedLanguage)), preferredLanguage == nil {
         return "ru"
     }
     guard let preferredLanguage else {
         return detectedLanguage
     }
     if containsCyrillic,
-       cyrillicLanguages.contains(normalizeTranslationLanguage(preferredLanguage)),
-       detectedLanguage.map({ cyrillicLanguages.contains(normalizeTranslationLanguage($0)) }) ?? true {
-        return normalizeTranslationLanguage(preferredLanguage)
+       cyrillicLanguages.contains(appleTranslationLanguageIdentifier(preferredLanguage)),
+       detectedLanguage.map({ cyrillicLanguages.contains(appleTranslationLanguageIdentifier($0)) }) ?? true {
+        return appleTranslationLanguageIdentifier(preferredLanguage)
     }
-    return detectedLanguage ?? normalizeTranslationLanguage(preferredLanguage)
+    return detectedLanguage ?? appleTranslationLanguageIdentifier(preferredLanguage)
 }
 
 public func shouldScheduleAppleTranslation(text: String, toLanguage: String) -> Bool {
@@ -210,7 +223,7 @@ public func shouldScheduleAppleTranslation(text: String, toLanguage: String) -> 
     return BonemanTranslationPolicy.shouldTranslate(
         text: text,
         fromLanguage: sourceLanguage,
-        toLanguage: normalizeTranslationLanguage(toLanguage)
+        toLanguage: appleTranslationLanguageIdentifier(toLanguage)
     )
 }
 
@@ -236,7 +249,7 @@ public func canUseAppleTranslation(context: AccountContext) -> Bool {
         return false
     }
     // The Boneman privacy contract uses TranslationSession only, which requires iOS 18 or later.
-    if #available(iOS 18.0, *) {
+    if #available(iOS 18.0, macCatalyst 26.0, *) {
         return true
     } else {
         return false
@@ -247,7 +260,7 @@ public func canUseAppleChatTranslation(context: AccountContext) -> Bool {
     guard isAppleTranslationSelected(context: context) else {
         return false
     }
-    if #available(iOS 18.0, *) {
+    if #available(iOS 18.0, macCatalyst 26.0, *) {
         return true
     } else {
         return false
@@ -266,22 +279,10 @@ public func canTranslateText(context: AccountContext, text: String, showTranslat
         return (false, nil)
     }
 
-    let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-    var translateButtonAvailable = false
-    switch translationConfiguration.manual {
-    case .enabled, .alternative:
-        translateButtonAvailable = true
-    case .system:
-        translateButtonAvailable = canUseAppleTranslation(context: context)
-    default:
-        break
-    }
-    if isAppleTranslationSelected(context: context) {
-        translateButtonAvailable = canUseAppleTranslation(context: context)
-    } else {
-        translateButtonAvailable = true
-    }
-    let showTranslate = showTranslate && translateButtonAvailable
+    // MARK: Swiftgram
+    let useAppleTranslation = isAppleTranslationSelected(context: context)
+    let translateButtonAvailable = !useAppleTranslation || canUseAppleTranslation(context: context)
+    //
         
     if #available(iOS 12.0, *) {
         if context.sharedContext.immediateExperimentalUISettings.disableLanguageRecognition {
@@ -290,31 +291,116 @@ public func canTranslateText(context: AccountContext, text: String, showTranslat
                 
         let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: ignoredLanguages)
         
-        let text = String(text.prefix(64))
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
-        
-        var supportedTranslationLanguages = supportedTranslationLanguages
-        if !showTranslate && showTranslateIfTopical {
-            supportedTranslationLanguages = ["uk", "ru"]
-        }
-                
-        let filteredLanguages = hypotheses.filter {
-            if isAppleTranslationSelected(context: context) {
-                return $0.key != .undetermined
-            } else {
-                return supportedTranslationLanguages.contains(normalizeTranslationLanguage($0.key.rawValue))
-            }
-        }.sorted(by: { $0.value > $1.value })
-        if let language = filteredLanguages.first {
-            let languageCode = normalizeTranslationLanguage(language.key.rawValue)
-            return (!dontTranslateLanguages.contains(languageCode), languageCode)
-        } else {
-            return (false, nil)
-        }
+        return translationAvailability(text: text, showTranslate: showTranslate, showTranslateIfTopical: showTranslateIfTopical, translateButtonAvailable: translateButtonAvailable, dontTranslateLanguages: dontTranslateLanguages, useAppleTranslation: useAppleTranslation)
     } else {
         return (false, nil)
+    }
+}
+
+/// `canTranslateText` once the account's configuration and settings are resolved: whether to offer Translate for
+/// `text`, and the language detected in it. With `useAppleTranslation`, any detected language is offered (Apple reports
+/// the pairs it lacks) and is returned with its script.
+func translationAvailability(text: String, showTranslate: Bool, showTranslateIfTopical: Bool, translateButtonAvailable: Bool, dontTranslateLanguages: Set<String>, useAppleTranslation: Bool = false) -> (canTranslate: Bool, language: String?) {
+    guard showTranslate || showTranslateIfTopical, text.count > 0 else {
+        return (false, nil)
+    }
+    let showTranslate = showTranslate && translateButtonAvailable
+    
+    let text = String(text.prefix(64))
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(text)
+    let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
+    
+    var supportedTranslationLanguages = supportedTranslationLanguages
+    if !showTranslate && showTranslateIfTopical {
+        supportedTranslationLanguages = ["uk", "ru"]
+    }
+            
+    let filteredLanguages = hypotheses.filter {
+        if useAppleTranslation {
+            return $0.key != .undetermined
+        } else {
+            return supportedTranslationLanguages.contains(normalizeTranslationLanguage($0.key.rawValue))
+        }
+    }.sorted(by: { $0.value > $1.value })
+    if let language = filteredLanguages.first {
+        let languageCode = normalizeTranslationLanguage(language.key.rawValue)
+        return (!dontTranslateLanguages.contains(languageCode), useAppleTranslation ? appleTranslationLanguageIdentifier(language.key.rawValue) : languageCode)
+    } else {
+        return (false, nil)
+    }
+}
+
+/// The page a message's Translate translates: a rich message's (sent with `text: ""`) as sent, its full page once
+/// fetched (a long one arrives as its opening part until Show more), or nil for a message translated as its text.
+public func richMessageTranslationPage(messageText: String, richText: RichTextMessageAttribute?) -> InstantPage? {
+    guard messageText.isEmpty, let richText else {
+        return nil
+    }
+    return richText.fullInstantPage ?? richText.instantPage
+}
+
+/// The readable text of a rich message's page, one block per line in reading order: what `canTranslateText` and the
+/// translation sheet detect a rich message's language from. `InstantPage.plainText` (the text fallback of a draft
+/// carried as a page) keeps only paragraphs, code and quotes, so a page of headings and lists would read as empty.
+public func instantPageTranslationText(_ instantPage: InstantPage) -> String {
+    var pieces: [String] = []
+    collectInstantPageTranslationText(instantPage.blocks, into: &pieces)
+    return pieces.joined(separator: "\n")
+}
+
+private func collectInstantPageTranslationText(_ blocks: [InstantPageBlock], into pieces: inout [String]) {
+    func append(_ text: RichText?) {
+        if let text = text?.plainText, !text.isEmpty {
+            pieces.append(text)
+        }
+    }
+    
+    for block in blocks {
+        switch block {
+        case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
+            append(text)
+        case let .heading(text, _):
+            append(text)
+        case let .preformatted(text, _):
+            append(text)
+        case let .list(items, _):
+            for item in items {
+                switch item {
+                case let .text(text, _, _):
+                    append(text)
+                case let .blocks(blocks, _, _):
+                    collectInstantPageTranslationText(blocks, into: &pieces)
+                case .unknown:
+                    break
+                }
+            }
+        case let .blockQuote(blocks, caption, _):
+            collectInstantPageTranslationText(blocks, into: &pieces)
+            append(caption)
+        case let .pullQuote(text, caption):
+            append(text)
+            append(caption)
+        case let .details(title, blocks, _):
+            append(title)
+            collectInstantPageTranslationText(blocks, into: &pieces)
+        case let .table(title, rows, _, _, _):
+            append(title)
+            for row in rows {
+                for cell in row.cells {
+                    append(cell.text)
+                }
+            }
+        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
+            append(caption.text)
+        case let .postEmbed(_, _, _, _, _, blocks, caption), let .collage(blocks, caption), let .slideshow(blocks, caption):
+            collectInstantPageTranslationText(blocks, into: &pieces)
+            append(caption.text)
+        case let .cover(block):
+            collectInstantPageTranslationText([block], into: &pieces)
+        case .unsupported, .authorDate, .formula, .divider, .anchor, .buttonRow, .channelBanner, .relatedArticles:
+            break
+        }
     }
 }
 
@@ -334,7 +420,7 @@ class ExternalTranslationTrigger: ObservableObject {
     @Published var generation: Int = 0
 }
 
-@available(iOS 18.0, *)
+@available(iOS 18.0, macCatalyst 26.0, *)
 private struct TranslationViewImpl: View {
     @State private var configuration: TranslationSession.Configuration?
     @ObservedObject var externalCondition: ExternalTranslationTrigger
@@ -451,12 +537,13 @@ private struct TranslationViewImpl: View {
                     print("[BonemanTranslation] failed pair=\(work.key.sourceLanguage ?? "auto")->\(work.key.targetLanguage) category=\(String(reflecting: type(of: error)))")
                     self.complete(work: work, result: .failed)
                 }
+                //
             }
         })
     }
 }
 
-@available(iOS 18.0, *)
+@available(iOS 18.0, macCatalyst 26.0, *)
 public final class ExperimentalInternalTranslationServiceImpl: ExperimentalInternalTranslationService {
     private final class TranslationBatch {
         let subscriberId: Int
@@ -561,9 +648,9 @@ public final class ExperimentalInternalTranslationServiceImpl: ExperimentalInter
         
         func translate(texts: [AnyHashable: String], fromLang: String?, toLang: String, onResult: @escaping ([AnyHashable: String]?) -> Void) -> Disposable {
             let requestedSourceLanguage = fromLang.flatMap { value -> String? in
-                return value.isEmpty ? nil : normalizeTranslationLanguage(value)
+                return value.isEmpty ? nil : appleTranslationLanguageIdentifier(value)
             }
-            let targetLanguage = normalizeTranslationLanguage(toLang)
+            let targetLanguage = appleTranslationLanguageIdentifier(toLang)
             var cachedResults: [AnyHashable: String] = [:]
             var inputKeysByCacheKey: [BonemanTranslationCacheKey: [AnyHashable]] = [:]
             for (key, text) in texts {
@@ -656,7 +743,7 @@ public final class ExperimentalInternalTranslationServiceImpl: ExperimentalInter
 }
 
 public func translateTextWithApple(text: String, fromLanguage: String?, toLanguage: String) -> Signal<String?, NoError> {
-    guard #available(iOS 18.0, *), let service = engineExperimentalInternalTranslationService else {
+    guard #available(iOS 18.0, macCatalyst 26.0, *), let service = engineExperimentalInternalTranslationService else {
         return .single(nil)
     }
     return service.translate(texts: [AnyHashable(0): text], fromLang: fromLanguage, toLang: toLanguage)

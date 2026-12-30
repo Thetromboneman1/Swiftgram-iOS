@@ -28,7 +28,7 @@ public func presentTranslateScreen(
     guard isAppleTranslationSelected(context: context) else {
         return
     }
-    guard #available(iOS 18.0, *) else {
+    guard #available(iOS 18.0, macCatalyst 26.0, *) else {
         presentAppleTranslationUnavailableAlert(context: context)
         return
     }
@@ -41,14 +41,14 @@ public func presentTranslateScreen(
         presenter = presentedViewController
     }
 
-    let preferredTargetLanguage = normalizeTranslationLanguage(SGSimpleSettings.shared.preferredTranslationLanguage)
+    let preferredTargetLanguage = appleTranslationLanguageIdentifier(SGSimpleSettings.shared.preferredTranslationLanguage)
     var defaultTargetLanguage = toLanguage
         ?? (preferredTargetLanguage.isEmpty ? nil : preferredTargetLanguage)
         ?? context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
     if defaultTargetLanguage.hasSuffix("-raw") {
         defaultTargetLanguage.removeLast(4)
     }
-    defaultTargetLanguage = normalizeTranslationLanguage(defaultTargetLanguage)
+    defaultTargetLanguage = appleTranslationLanguageIdentifier(defaultTargetLanguage)
     if defaultTargetLanguage.isEmpty {
         defaultTargetLanguage = "en"
     }
@@ -108,7 +108,7 @@ private final class AppleTranslationSheetCoordinator {
     }
 }
 
-@available(iOS 18.0, *)
+@available(iOS 18.0, macCatalyst 26.0, *)
 private struct AppleTranslationPreviewView: View {
     private enum Phase: Equatable {
         case preparing
@@ -142,10 +142,10 @@ private struct AppleTranslationPreviewView: View {
         dismiss: @escaping () -> Void
     ) {
         let normalizedSourceLanguage = sourceLanguage.flatMap { value -> String? in
-            let normalizedValue = normalizeTranslationLanguage(value)
+            let normalizedValue = appleTranslationLanguageIdentifier(value)
             return normalizedValue.isEmpty ? nil : normalizedValue
         }
-        let normalizedTargetLanguage = normalizeTranslationLanguage(initialTargetLanguage)
+        let normalizedTargetLanguage = appleTranslationLanguageIdentifier(initialTargetLanguage)
 
         self.originalText = originalText
         self.sourceLanguage = normalizedSourceLanguage
@@ -271,7 +271,7 @@ private struct AppleTranslationPreviewView: View {
                 guard !Task.isCancelled else {
                     return
                 }
-                var identifiers = Array(Set(languages.map { normalizeTranslationLanguage($0.minimalIdentifier) }))
+                var identifiers = Array(Set(languages.map { appleTranslationLanguageIdentifier($0.minimalIdentifier) }))
                 if !identifiers.contains(self.selectedTargetLanguage) {
                     identifiers.append(self.selectedTargetLanguage)
                 }
@@ -293,7 +293,7 @@ private struct AppleTranslationPreviewView: View {
     }
 
     private func beginTranslation(to language: String) {
-        let normalizedLanguage = normalizeTranslationLanguage(language)
+        let normalizedLanguage = appleTranslationLanguageIdentifier(language)
         guard !normalizedLanguage.isEmpty else {
             return
         }
@@ -370,7 +370,7 @@ private struct AppleTranslationPreviewView: View {
                 self.phase = .unavailable("The text is already in the selected language, or there is nothing to translate.")
                 return
             }
-            self.detectedSourceLanguage = normalizeTranslationLanguage(response.sourceLanguage.minimalIdentifier)
+            self.detectedSourceLanguage = appleTranslationLanguageIdentifier(response.sourceLanguage.minimalIdentifier)
             self.translatedText = response.targetText
             self.phase = .translated
         } catch {
