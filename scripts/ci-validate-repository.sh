@@ -300,14 +300,20 @@ for required in (
     "workflow_call:",
     "trusted_validator_ref:",
     "../scripts/ci-validate-repository.sh",
-    "--target=//Swiftgram/BonemanTranslation:BonemanTranslationTests",
-    "--target=//Swiftgram/BonemanPushEnvironment:BonemanPushEnvironmentTests",
-    "jq '. + {sg_config: \"\"}'",
-    "Boneman Translation XCTest execution confirmed",
+    "scripts/test-boneman-modules.sh",
     "persist-credentials: false",
 ):
     if required not in build_text:
         raise SystemExit(f"repository-policy: focused read-only validation is missing {required!r}")
+
+module_tests_text = Path("scripts/test-boneman-modules.sh").read_text(encoding="utf-8")
+for required in (
+    "for module in BonemanTranslation BonemanPushEnvironment; do",
+    "swift test --package-path",
+    "XCTest execution confirmed",
+):
+    if required not in module_tests_text:
+        raise SystemExit(f"repository-policy: Boneman module tests are missing {required!r}")
 
 build_local_text = Path("scripts/build-local.sh").read_text(encoding="utf-8")
 for required in (
