@@ -2,6 +2,7 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
+import MtProtoKit
 
 
 public enum NotificationTokenType {
@@ -23,8 +24,26 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type: 
 }
 
 func _internal_registerNotificationToken(account: Account, token: Data, type: NotificationTokenType, sandbox: Bool, otherAccountUserIds: [PeerId.Id], excludeMutedChats: Bool) -> Signal<Bool, NoError> {
-    return masterNotificationsKey(account: account, ignoreDisabled: false)
-    |> mapToSignal { masterKey -> Signal<Bool, NoError> in
+    let networkReady = account.networkState
+    |> filter { state in
+        switch state {
+        case .online, .updating:
+            return true
+        default:
+            return false
+        }
+    }
+    |> take(1)
+    |> map { _ -> Void in
+        Logger.shared.log("Push Registration", "Telegram network ready")
+        return Void()
+    }
+
+    return combineLatest(
+        masterNotificationsKey(account: account, ignoreDisabled: false),
+        networkReady
+    )
+    |> mapToSignal { masterKey, _ -> Signal<Bool, NoError> in
         let mappedType: Int32
         var keyData = Data()
         switch type {
@@ -42,15 +61,21 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
             flags |= 1 << 0
         }
         return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
+        |> timeout(15.0, queue: Queue.concurrentDefaultQueue(), alternate: .fail(MTRpcError(errorCode: -1000, errorDescription: "PUSH_REGISTRATION_TIMEOUT")))
+        |> retry(retryOnError: { error in
+            if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
+                return false
+            }
+            return error.errorCode <= 0 || error.errorCode >= 500
+        }, delayIncrement: 1.0, maxDelay: 30.0, maxRetries: nil, onQueue: Queue.concurrentDefaultQueue())
         |> map { _ -> Bool in
             return true
         }
-        |> `catch` { error -> Signal<Bool, NoError> in
-            if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
-                return .single(false)
-            } else {
-                return .single(true)
-            }
+        |> `catch` { _ -> Signal<Bool, NoError> in
+            // Never report a failed Telegram registration as successful. A false
+            // result asks the app delegate to refresh the APNs token once, while
+            // transport failures continue with a capped backoff above.
+            return .single(false)
         }
     }
 }
