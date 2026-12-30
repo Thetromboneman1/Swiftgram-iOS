@@ -11,6 +11,7 @@ Base references:
 
 ### Added
 
+- Builds with Xcode 26.6 as well as 27.1. Without the iOS 27 SDK, screen sharing uses the broadcast extension, iPhone Duo uses its built-in corner sizes, and the debug SIM plan check does nothing.
 - Apple `TranslationSession` translation for individual messages on iOS 18 and newer.
 - Lazy whole-chat translation for eligible visible messages.
 - Composer translation with an explicit inspect-and-replace step.
