@@ -6,18 +6,20 @@ The supported release path is `Make.py` plus Bazel. `scripts/build-local.sh` wra
 
 | Item | Audited value |
 | --- | --- |
-| macOS | 26.6.2 (25G83) |
+| macOS | 27.3 (26C62) |
 | Architecture | Apple Silicon, arm64 |
-| Xcode | 26.6 (17F113) |
+| Xcode | 27.3 (27C47), with the Metal toolchain component |
 | Active developer directory | `/Applications/Xcode.app/Contents/Developer` |
-| iOS SDK | 26.5 |
-| Swift | 6.3.3 |
-| Python | 3.14.6 |
+| iOS SDK | 27.3 |
+| Swift | 6.4.4 |
+| Python | 3.9.6 |
 | Git | 2.55.0 |
-| Bazel | Repository-pinned 8.4.2, downloaded and checksum-verified by `Make.py` |
-| Free space at audit | 853 GiB |
+| Bazel | Repository-pinned 9.2.0, downloaded and checksum-verified by `Make.py` |
+| Free space at audit | 935 GiB |
 
-`versions.json` pins Xcode 27.1 since the Swiftgram 13.5.1 merge, so the Xcode 26 installation above (used for 12.9.2) must be updated to Xcode 27 before the next local build. Before that merge it pinned Xcode 26.2. The doctor reports the local 26.6 installation as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use Xcode 26.2 when byte-for-byte parity with Swiftgram's tagged build is required.
+This is the setup that built 13.5.1 (1798673332). `versions.json` pins Xcode 27.1; the doctor reports 27.3 as a newer same-major override, and the build wrapper passes `--overrideXcodeVersion`. That override is accepted only after the full build passes. Use the pinned version when parity with Swiftgram's tagged build is required.
+
+A first build from an empty cache took about 60 minutes and left about 38 GB in the cache.
 
 No Homebrew package was added for this fork during the environment audit. Existing installations of `gh`, `jq`, `actionlint`, `shellcheck`, `yamllint`, and `gitleaks` were reused.
 
@@ -25,6 +27,16 @@ No Homebrew package was added for this fork during the environment audit. Existi
 
 - A recursive checkout with all recorded submodules initialized.
 - Xcode and its command-line tools selected with `xcode-select`.
+- The Metal toolchain for that Xcode. It is a separate download, and each Xcode update needs it again: `xcodebuild -downloadComponent MetalToolchain`.
+- The two upstream refs that the wrapper records in `build-info.json`:
+
+  ```bash
+  git remote add swiftgram https://github.com/Swiftgram/Telegram-iOS.git
+  git remote add telegram https://github.com/TelegramMessenger/Telegram-iOS.git
+  git fetch --no-tags --filter=blob:none swiftgram master
+  git fetch --no-tags --filter=blob:none telegram master
+  ```
+
 - `/Users/corn/.local/bin/op-codex` with access to vault `Boneman` and item `Telegram API`.
 - A valid Apple Development identity in the login Keychain.
 - An absolute signing directory outside the repository.
@@ -84,6 +96,17 @@ The profile filenames are conventional; the doctor validates decoded Team ID, ap
 Every profile must use Team `B86H3B6X8P`, contain App Group `group.com.boneman.swiftgram`, include the target iPhone for development signing, and match an installed certificate with its private key. The main app profile also needs `aps-environment=development`. Keep exactly one matching profile per bundle identifier in the directory.
 
 Do not commit, upload, or place this directory inside the checkout.
+
+### Keeping push notifications working
+
+A wrong profile or a missing code change can turn push off without any error. Before each build:
+
+- Use the Apple Development certificate, not Apple Distribution, with the explicit `com.boneman.swiftgram` profiles. The wildcard profile has no push entitlement.
+- After moving to a new iPhone, make new profiles that include it. The profiles made on 2026-12-16 cover the iPhone 18 Pro; the August 2026 set does not.
+- Check that the source still has both push changes: `Swiftgram/BonemanPushEnvironment`, and the retry in `RegisterNotificationToken.swift`. A merge from Swiftgram can drop either one.
+- After installing, open the app once so it registers for push again. Then lock the phone and have someone send a message. The notification should appear before the app is opened.
+
+The current certificate expires on 2027-02-27, before the profiles do. A new certificate needs new profiles too.
 
 ## Commands
 

@@ -21,7 +21,7 @@ The fork supports:
 - Apple-managed language-resource download prompts and expected offline use after the required resources are installed and the release test confirms it.
 - A bounded in-memory queue and cache to avoid repeated work while scrolling. Whole-chat results also use Apple-provenance attributes in Telegram's local, backup-excluded Postbox so the existing message renderer can display them after restart.
 
-The app keeps Telegram's upstream minimum of iOS 13.0. Every Boneman Apple translation mode requires iOS 18 or newer. Unsupported systems do not receive a cloud fallback.
+The app keeps the upstream minimum of iOS 15.0. Every Boneman Apple translation mode requires iOS 18 or newer. Unsupported systems do not receive a cloud fallback.
 
 See [TRANSLATION.md](docs/TRANSLATION.md) for behavior and limits, and [TRANSLATION-PRIVACY.md](docs/TRANSLATION-PRIVACY.md) for the reviewed data flow and storage details.
 
@@ -37,9 +37,9 @@ See [TRANSLATION.md](docs/TRANSLATION.md) for behavior and limits, and [TRANSLAT
 
 Current audited references:
 
-- Swiftgram: `cf8b23beaaac4126a396337ac2d5be13f9f76b66`
-- Telegram: `6ad963e5b62d354da79040f388ae2b9132fb17b8`
-- App version: `12.9.2`
+- Swiftgram: `ce4d535ae715c7c700b109d4f44d0cf528c10276`
+- Telegram: `4334a025cfdfcbf10ed5d98d5f07914797e7c19f` (compared at build time, not audited; the last audited commit is `6ad963e5b62d354da79040f388ae2b9132fb17b8`)
+- App version: `13.5.1`
 
 Swiftgram updates arrive as pull requests into `boneman/main`. Official Telegram changes are monitored and reviewed selectively. Neither upstream is force-pushed into the customization branch.
 
@@ -66,7 +66,8 @@ No public release has been published yet. Release status stays pending until the
 
 - [Changelog](CHANGELOG.md)
 - [Release process](docs/RELEASE.md)
-- [Current 12.9.2 release validation record](docs/RELEASE-12.9.2-1787248281.md)
+- [Current 13.5.1 release validation record](docs/RELEASE-13.5.1-1798673332.md)
+- [Previous 12.9.2 release validation record](docs/RELEASE-12.9.2-1787248281.md)
 
 Do not install an IPA whose SHA-256 does not match its `checksums.txt` and `build-info.json`.
 

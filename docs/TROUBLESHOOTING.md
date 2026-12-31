@@ -59,6 +59,38 @@ Common causes:
 
 Do not disable entitlement validation. Fix the App ID, capability, profile, or bundle configuration.
 
+## IPA verification fails on the Share extension
+
+```text
+verify-ipa: com.boneman.swiftgram.Share: signed Team ID does not match
+```
+
+`scripts/verify-ipa.py` requires the `com.apple.developer.team-identifier` entitlement in every bundle, and the Share extension is built without it. The wrapper then stops before it copies the IPA and dSYMs or writes `build-info.json`. The built IPA is still at `bazel-bin/Telegram/Swiftgram.ipa`.
+
+Don't install it on that basis alone. First confirm that this is the only problem:
+
+- `codesign -dvv` shows `TeamIdentifier=B86H3B6X8P` for the app and all six extensions.
+- `codesign --verify --deep --strict` passes.
+- The app's signed `aps-environment` matches its profile.
+
+## Push notifications don't arrive
+
+If messages show up when the app is open but no notification appears while the phone is locked, check in this order:
+
+1. The app was opened once after the install. It registers its push token on launch.
+2. `codesign -d --entitlements :- Swiftgram.app` shows `aps-environment` as `development`, and the embedded profile grants the same value.
+3. `Swiftgram/BonemanPushEnvironment` is still used in `AppDelegate.swift` and `SharedAccountContext.swift`. Without it, a Release build tells Telegram its token belongs to Apple's production push server, which doesn't know it.
+4. `RegisterNotificationToken.swift` still has the timeout and retry. Without them, a failed registration is reported as success.
+5. The Apple push certificate uploaded for this app at my.telegram.org is still valid.
+
+## Metal toolchain is missing
+
+A new Xcode doesn't include the Metal compiler that the build needs. Install it once per Xcode version:
+
+```bash
+xcodebuild -downloadComponent MetalToolchain
+```
+
 ## Device is paired but unavailable
 
 Inspect CoreDevice state:
@@ -67,7 +99,7 @@ Inspect CoreDevice state:
 xcrun devicectl list devices
 ```
 
-The target is an iPhone 15 Pro on iOS 26.6. Find its hardware UDID in Xcode under Window > Devices and Simulators, and don't commit it.
+The target is an iPhone 18 Pro on iOS 27.3. Find its hardware UDID in Xcode under Window > Devices and Simulators, and don't commit it.
 
 A local-network pairing can install and launch while both devices are reachable, but it cannot support a reliable network-disabled translation test because disabling Wi-Fi also drops the developer connection. Connect the iPhone by USB, unlock it, trust the Mac, and leave Developer Mode enabled for the offline test.
 
