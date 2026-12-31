@@ -93,10 +93,10 @@ All active targets use Team `B86H3B6X8P` and App Group `group.com.boneman.swiftg
 
 ## Current source references
 
-- Swiftgram base: `cf8b23beaaac4126a396337ac2d5be13f9f76b66`
-- Telegram comparison: `6ad963e5b62d354da79040f388ae2b9132fb17b8`
-- App version: `12.9.2`
-- Minimum application OS: iOS 13.0
+- Swiftgram base: `ce4d535ae715c7c700b109d4f44d0cf528c10276`
+- Telegram comparison: `4334a025cfdfcbf10ed5d98d5f07914797e7c19f`
+- App version: `13.5.1`
+- Minimum application OS: iOS 15.0
 - All Boneman Apple translation modes: iOS 18 or newer
 
 The app can still run on its upstream minimum OS. Boneman translation controls are hidden or unavailable when the required Apple API is not present.

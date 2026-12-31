@@ -19,13 +19,14 @@ Do not tag a release until all applicable rows are recorded:
 | Build | Simulator build, signed Debug device build, signed Release device build |
 | Signing | Main app and every embedded extension verify; profiles, Team ID, App Group, and entitlements match |
 | Device | Install, launch, and normal Telegram authentication screen reached without handling a login code |
+| Push | A notification arrives while the phone is locked and the app is in the background |
 | Security | Redacted secret scan of the custom commit range and final working tree; workflow permissions reviewed |
 | Automation | CI, upstream sync, Telegram monitor, and drift result checked at the exact release commit |
 | Documentation | README and linked build, translation, privacy, sync, and troubleshooting pages resolve |
 
 An unavailable physical test remains a release blocker. It must not be converted into a pass based on a simulator or static review.
 
-The current candidate's completed and pending evidence is recorded in [RELEASE-12.9.2-1787248281.md](RELEASE-12.9.2-1787248281.md).
+The current candidate's completed and pending evidence is recorded in [RELEASE-13.5.1-1798673332.md](RELEASE-13.5.1-1798673332.md). The previous record is [RELEASE-12.9.2-1787248281.md](RELEASE-12.9.2-1787248281.md).
 
 ## Build and inspect
 
@@ -106,28 +107,28 @@ Use the JSON result to verify installation and launch. Do not parse the human-re
 
 ## Publish
 
-Use a tag such as `boneman-12.9.2-<build>` at the exact tested commit.
+Use a tag such as `boneman-13.5.1-<build>` at the exact tested commit.
 
 Create the public source release without an IPA:
 
 ```bash
-git tag -a "boneman-12.9.2-${BUILD_NUMBER}" "$RELEASE_COMMIT" \
-  -m "Swiftgram Boneman 12.9.2 (${BUILD_NUMBER})"
-git push origin "boneman-12.9.2-${BUILD_NUMBER}"
-gh release create "boneman-12.9.2-${BUILD_NUMBER}" \
+git tag -a "boneman-13.5.1-${BUILD_NUMBER}" "$RELEASE_COMMIT" \
+  -m "Swiftgram Boneman 13.5.1 (${BUILD_NUMBER})"
+git push origin "boneman-13.5.1-${BUILD_NUMBER}"
+gh release create "boneman-13.5.1-${BUILD_NUMBER}" \
   --repo Thetromboneman1/Swiftgram-iOS \
   --verify-tag \
-  --title "Swiftgram Boneman 12.9.2 (${BUILD_NUMBER})" \
+  --title "Swiftgram Boneman 13.5.1 (${BUILD_NUMBER})" \
   --notes-file "$PUBLIC_RELEASE_NOTES"
 ```
 
 Create the private binary release and upload only the final inspected files:
 
 ```bash
-gh release create "boneman-12.9.2-${BUILD_NUMBER}" \
+gh release create "boneman-13.5.1-${BUILD_NUMBER}" \
   --repo Thetromboneman1/boneman-dev \
   --target main \
-  --title "Swiftgram Boneman 12.9.2 (${BUILD_NUMBER})" \
+  --title "Swiftgram Boneman 13.5.1 (${BUILD_NUMBER})" \
   --notes-file "$PRIVATE_RELEASE_NOTES" \
   "$IPA_PATH" \
   "$DSYM_PATH" \
