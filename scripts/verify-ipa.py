@@ -150,6 +150,14 @@ def signed_entitlements(bundle_path: Path) -> dict[str, Any]:
     return load_plist_bytes(completed.stdout, f"signed entitlements for {bundle_path}")
 
 
+def signing_team_id(bundle_path: Path) -> str:
+    completed = run(["/usr/bin/codesign", "-d", "--verbose=2", str(bundle_path)])
+    for line in completed.stderr.decode("utf-8", errors="replace").splitlines():
+        if line.startswith("TeamIdentifier="):
+            return line.partition("=")[2]
+    fail(f"codesign reported no Team ID for {bundle_path}")
+
+
 def signing_certificate_sha1(bundle_path: Path, temporary_directory: Path, index: int) -> str:
     prefix = temporary_directory / f"certificate-{index}-"
     run(
@@ -183,8 +191,11 @@ def validate_signed_bundle(
     expected_application_identifier = f"{team_id}.{expected_bundle_id}"
     if entitlements.get("application-identifier") != expected_application_identifier:
         fail(f"{expected_bundle_id}: signed application-identifier does not match")
-    if entitlements.get("com.apple.developer.team-identifier") != team_id:
+    if signing_team_id(bundle_path) != team_id:
         fail(f"{expected_bundle_id}: signed Team ID does not match")
+    # The Share extension has its own entitlements file without this optional key, so the signature above decides.
+    if entitlements.get("com.apple.developer.team-identifier", team_id) != team_id:
+        fail(f"{expected_bundle_id}: signed entitlement Team ID does not match")
     if entitlements.get("get-task-allow") is not True:
         fail(f"{expected_bundle_id}: output is not development signed")
     signed_groups = entitlements.get("com.apple.security.application-groups", [])

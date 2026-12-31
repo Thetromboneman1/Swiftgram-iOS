@@ -20,7 +20,7 @@ This build runs on the target iPhone 18 Pro, and push notifications work on it. 
 | IPA SHA-256 | `6a0fce4a43c212d6680d9620486c90317ff40582b87b5e02f9760b11fe7509cf` |
 | dSYM ZIP SHA-256 | `3a5b52a675169a80effae1839625799b72c4b3be484b34147ce5a9c846980942` |
 
-The IPA (95,155,164 bytes) and dSYM ZIP (230,472,172 bytes) are private signing state and stay out of this repository. There is no `build-info.json`, because the build wrapper stopped before writing it. See [Verifier result](#verifier-result).
+The IPA (95,155,164 bytes) and dSYM ZIP (230,472,172 bytes) are private signing state and stay out of this repository. There is no `build-info.json`, because the build wrapper stopped before writing it. The dSYM ZIP was packed by hand from the build output. See [Verifier result](#verifier-result).
 
 ## Push notifications
 
@@ -40,7 +40,9 @@ The build finished all 15,057 actions, then `scripts/verify-ipa.py` stopped the 
 verify-ipa: com.boneman.swiftgram.Share: signed Team ID does not match
 ```
 
-The Share extension is signed by the right team. It lacks the `com.apple.developer.team-identifier` entitlement, which the verifier requires in every bundle. The 13.2.1 build that ran on the phone has the same Share entitlements. With only that check relaxed in a temporary copy, the rest of the verifier passed. The committed verifier is unchanged, so the next build will stop at the same point.
+The Share extension is signed by the right team. It has its own entitlements file without the optional `com.apple.developer.team-identifier` key, and the verifier treated that key as the signing team.
+
+The verifier now reads the team from the code signature of every bundle, and rejects the key only when it is present and wrong. The fixed verifier passes this IPA. It still rejects a Share extension with an ad hoc signature, one with the wrong team in its entitlements, and a phone missing from the profile.
 
 ## Evidence
 
@@ -49,7 +51,7 @@ The Share extension is signed by the right team. It lacks the `com.apple.develop
 | Source | Pass | Clean commit; all 14 submodules match their recorded commits; 0 commits behind Swiftgram `master` |
 | Module tests | Pass | `scripts/test-boneman-modules.sh`: 18 translation and 3 push environment tests |
 | Release device build | Pass | `scripts/build-local.sh release-device`, about 60 minutes from an empty cache |
-| Wrapper verification | Fail, understood | Share extension entitlement, described above |
+| Wrapper verification | Pass after a fix | Stopped at the Share extension during the build; the fixed verifier passes the same IPA |
 | Signing | Pass | Strict deep signature check; app and six extensions checked for certificate, profile, target device, App Group and entitlements |
 | Install | Pass | Installed over the previous build with `devicectl`; all 46 app preferences unchanged |
 | Launch | Pass | Still running after 30 seconds, with no new crash report |
@@ -60,4 +62,4 @@ The Share extension is signed by the right team. It lacks the `com.apple.develop
 
 ## Publication decision
 
-Not approved for publication. The rows above that failed, were not run or were not repeated are still open gates in [RELEASE.md](RELEASE.md).
+Not approved for publication. The rows above that were not tested, run or repeated are still open gates in [RELEASE.md](RELEASE.md).

@@ -59,19 +59,17 @@ Common causes:
 
 Do not disable entitlement validation. Fix the App ID, capability, profile, or bundle configuration.
 
-## IPA verification fails on the Share extension
+## IPA verification reports the wrong Team ID
 
 ```text
-verify-ipa: com.boneman.swiftgram.Share: signed Team ID does not match
+verify-ipa: <bundle identifier>: signed Team ID does not match
 ```
 
-`scripts/verify-ipa.py` requires the `com.apple.developer.team-identifier` entitlement in every bundle, and the Share extension is built without it. The wrapper then stops before it copies the IPA and dSYMs or writes `build-info.json`. The built IPA is still at `bazel-bin/Telegram/Swiftgram.ipa`.
+The bundle's code signature is not from Team `B86H3B6X8P`. Check it with `codesign -dvv` and fix the certificate or profile. Don't install the IPA.
 
-Don't install it on that basis alone. First confirm that this is the only problem:
+Before 2026-12-30 this message also appeared for a correctly signed Share extension, because the verifier read an optional entitlement that Share doesn't have. If you see it for `com.boneman.swiftgram.Share` on an older checkout, update `scripts/verify-ipa.py`.
 
-- `codesign -dvv` shows `TeamIdentifier=B86H3B6X8P` for the app and all six extensions.
-- `codesign --verify --deep --strict` passes.
-- The app's signed `aps-environment` matches its profile.
+When verification stops the wrapper, nothing is copied to the output directory. The built IPA is still at `bazel-bin/Telegram/Swiftgram.ipa`.
 
 ## Push notifications don't arrive
 

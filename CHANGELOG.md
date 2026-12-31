@@ -31,6 +31,7 @@ Base references:
 - Merged Swiftgram 13.5.1, whose history was rewritten since 12.9.2, and carried the Boneman changes over. Swiftgram's new translation backend (`Swiftgram/SGTranslate`) falls back to Google when Apple Translation fails; this fork reports the failure instead.
 - The app tells Telegram which Apple push server its tokens belong to from the `aps-environment` in its own provisioning profile. Release builds signed for development used to claim the production server, which does not know their sandbox tokens.
 - Push token registration with Telegram waits for the network, times out after 15 seconds and retries timeouts, transport errors and server errors. Other failures now make the app ask Apple for a fresh token once, instead of being reported as success.
+- The IPA verifier reads the signing team from the code signature instead of an optional entitlement, so it no longer rejects the correctly signed Share extension.
 - Swiftgram updates flow through a clean tracking branch and review PR instead of modifying the maintained branch directly.
 
 ### Security
