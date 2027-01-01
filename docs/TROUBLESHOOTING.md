@@ -25,7 +25,7 @@ The override is acceptable only after simulator, device, and release builds pass
 Use the dedicated helper:
 
 ```text
-/Users/corn/.local/bin/op-codex
+~/.local/bin/op-codex
 ```
 
 The required location is vault `Boneman`, item `Telegram API`, fields `App api_id` and `App api_hash`.
@@ -52,7 +52,7 @@ Common causes:
 - The main profile lacks `aps-environment=development`.
 - A profile lacks `group.com.boneman.swiftgram`.
 - The target iPhone is not in `ProvisionedDevices`.
-- The profile Team ID does not match `B86H3B6X8P`.
+- The profile Team ID does not match yours.
 - The signing certificate exists but its private key is missing from Keychain.
 - More than one profile matches the same bundle identifier in the input directory.
 - A personal bundle still requests a managed entitlement such as CarPlay messaging.
@@ -65,7 +65,7 @@ Do not disable entitlement validation. Fix the App ID, capability, profile, or b
 verify-ipa: <bundle identifier>: signed Team ID does not match
 ```
 
-The bundle's code signature is not from Team `B86H3B6X8P`. Check it with `codesign -dvv` and fix the certificate or profile. Don't install the IPA.
+The bundle's code signature is not from your team. Check it with `codesign -dvv` and fix the certificate or profile. Don't install the IPA.
 
 Before 2026-12-30 this message also appeared for a correctly signed Share extension, because the verifier read an optional entitlement that Share doesn't have. If you see it for `com.boneman.swiftgram.Share` on an older checkout, update `scripts/verify-ipa.py`.
 

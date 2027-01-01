@@ -24,7 +24,7 @@ The source is still pre-release. Signed Debug and Release device builds, profile
 ### Credentials and secrets
 
 - The committed build template contains 1Password references, not secret values.
-- The build path uses `/Users/corn/.local/bin/op-codex`; it does not call interactive `op` as a fallback.
+- The build path uses `~/.local/bin/op-codex`; it does not call interactive `op` as a fallback.
 - The Telegram API ID and hash become compiler definitions embedded in the app. Resolved credentials are excluded from Git, held in guarded files during the build, redacted from streamed output, and removed from generated Bazel configuration on normal or handled exit.
 - Exit cleanup cannot run after `SIGKILL`, power loss, or a kernel panic. Provisioning profiles, certificates, private keys, device identifiers, `.p12`, `.p8`, generated configuration, dedicated Bazel caches, archives, IPA files, and dSYMs are private credential-bearing build state.
 - Local Bazel operations run through a process-group memory guard. It terminates only the guarded build group when measured RSS exceeds the configured limit.

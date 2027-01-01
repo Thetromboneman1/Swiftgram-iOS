@@ -2,7 +2,7 @@
   "bundle_id": "com.boneman.swiftgram",
   "api_id": "{{ op://Boneman/Telegram API/App api_id }}",
   "api_hash": "{{ op://Boneman/Telegram API/App api_hash }}",
-  "team_id": "B86H3B6X8P",
+  "team_id": "",
   "app_center_id": "",
   "is_internal_build": "true",
   "is_appstore_build": "false",

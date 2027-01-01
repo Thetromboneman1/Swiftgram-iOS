@@ -10,14 +10,13 @@ IFS=$'\n\t'
 umask 077
 
 readonly DEFAULT_BUNDLE_ID="com.boneman.swiftgram"
-readonly DEFAULT_TEAM_ID="B86H3B6X8P"
-readonly OP_CODEX="/Users/corn/.local/bin/op-codex"
+readonly OP_CODEX="${HOME:?HOME must be set}/.local/bin/op-codex"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/.." && pwd -P)"
 
 bundle_id="${BONEMAN_BUNDLE_ID:-$DEFAULT_BUNDLE_ID}"
-team_id="${BONEMAN_TEAM_ID:-$DEFAULT_TEAM_ID}"
+team_id="${BONEMAN_TEAM_ID:-}"
 signing_dir="${SWIFTGRAM_SIGNING_DIR:-}"
 device_selector="${SWIFTGRAM_DEVICE:-}"
 minimum_free_gb="${SWIFTGRAM_MIN_FREE_GB:-80}"
@@ -34,7 +33,7 @@ optional physical iPhone for the Boneman Swiftgram build.
 Options:
   --signing-dir PATH  Directory containing profiles/*.mobileprovision.
   --bundle-id ID      App bundle identifier (default: com.boneman.swiftgram).
-  --team-id ID        Apple Developer Team ID (default: B86H3B6X8P).
+  --team-id ID        Apple Developer Team ID (default: .local/team-id).
   --device SELECTOR   CoreDevice identifier, hardware UDID, or exact device name.
   --require-device    Require one available physical iPhone.
   --host-only         Check host/repository only; skip 1Password and signing.
@@ -121,7 +120,17 @@ case "$bundle_id" in
         fail "personal builds must not use an official Telegram or Swiftgram bundle identifier"
         ;;
 esac
-if [[ ! "$team_id" =~ ^[A-Z0-9]{10}$ ]]; then
+# The signing team is private. Set it with --team-id, BONEMAN_TEAM_ID, or the
+# ignored file .local/team-id. Unsigned commands do not need it.
+if [[ -z "$team_id" ]] && [[ -f "$repo_root/.local/team-id" ]]; then
+    team_id="$(tr -d '[:space:]' < "$repo_root/.local/team-id")"
+fi
+if [[ -z "$team_id" ]] && [[ "$host_only" -eq 1 ]]; then
+    team_id="0000000000"
+fi
+if [[ -z "$team_id" ]]; then
+    fail "Team ID is not set; use --team-id, BONEMAN_TEAM_ID, or .local/team-id"
+elif [[ ! "$team_id" =~ ^[A-Z0-9]{10}$ ]]; then
     fail "Team ID must be exactly ten uppercase letters or digits"
 fi
 if [[ ! "$minimum_free_gb" =~ ^[0-9]+$ ]] || [[ "$minimum_free_gb" -lt 1 ]]; then
