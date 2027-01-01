@@ -16,7 +16,7 @@ This is the validation record for the current Boneman release candidate. Source,
 | Telegram reference | `6ad963e5b62d354da79040f388ae2b9132fb17b8` |
 | Xcode | `26.6` (`17F113`) |
 | Minimum iOS | `13.0`; Apple Translation requires iOS 18 or newer |
-| Signing | Verified development signing, Team `B86H3B6X8P` |
+| Signing | Verified development signing |
 | IPA SHA-256 | `962e5cc28364b2b37f2f0a06f16a21a4966376998455c298ed27bc63ebcbaad2` |
 | dSYM SHA-256 | `c31517028ab51e87b788d31e30e71b5ba7775219587bf4e87681b7668db219bc` |
 

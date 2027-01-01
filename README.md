@@ -56,9 +56,9 @@ git switch boneman/main
 scripts/doctor.sh --host-only
 ```
 
-Telegram API credentials are resolved at build time from 1Password vault `Boneman`, item `Telegram API`, through `/Users/corn/.local/bin/op-codex`. They become compiler definitions and are embedded in the app, as required by Telegram's build. Secret values, provisioning profiles, signing keys, dedicated Bazel caches, signed IPA files, and dSYMs are private build and release state. They must not enter this source repository or GitHub Actions. Signed IPA and dSYM assets belong only in the private release archive.
+Telegram API credentials are resolved at build time from 1Password vault `Boneman`, item `Telegram API`, through `~/.local/bin/op-codex`. They become compiler definitions and are embedded in the app, as required by Telegram's build. Secret values, provisioning profiles, signing keys, dedicated Bazel caches, signed IPA files, and dSYMs are private build and release state. They must not enter this source repository or GitHub Actions. Signed IPA and dSYM assets belong only in the private release archive.
 
-Local device builds use bundle identifier `com.boneman.swiftgram`, Team `B86H3B6X8P`, and explicit profiles for the app and six embedded extensions. Start with [BUILD.md](docs/BUILD.md). Release and device-install checks are in [RELEASE.md](docs/RELEASE.md).
+Local device builds use bundle identifier `com.boneman.swiftgram`, your Apple team, and explicit profiles for the app and six embedded extensions. Start with [BUILD.md](docs/BUILD.md). Release and device-install checks are in [RELEASE.md](docs/RELEASE.md).
 
 ## Releases
 

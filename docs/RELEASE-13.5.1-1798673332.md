@@ -16,7 +16,7 @@ This build runs on the target iPhone 18 Pro, and push notifications work on it. 
 | Telegram reference | `4334a025cfdfcbf10ed5d98d5f07914797e7c19f` |
 | Xcode | `27.3` (`27C47`) |
 | Minimum iOS | `15.0`; Apple Translation requires iOS 18 or newer |
-| Signing | Development signing, Team `B86H3B6X8P` |
+| Signing | Development signing |
 | IPA SHA-256 | `6a0fce4a43c212d6680d9620486c90317ff40582b87b5e02f9760b11fe7509cf` |
 | dSYM ZIP SHA-256 | `3a5b52a675169a80effae1839625799b72c4b3be484b34147ce5a9c846980942` |
 

@@ -89,7 +89,7 @@ The full IPA embeds these signed bundles:
 | Widget | `com.boneman.swiftgram.Widget` |
 | Broadcast upload | `com.boneman.swiftgram.BroadcastUpload` |
 
-All active targets use Team `B86H3B6X8P` and App Group `group.com.boneman.swiftgram`. The main target also needs Push Notifications. Managed capabilities that are unavailable to the personal bundle are gated out instead of weakening signing checks.
+All active targets use your Apple team and App Group `group.com.boneman.swiftgram`. The main target also needs Push Notifications. Managed capabilities that are unavailable to the personal bundle are gated out instead of weakening signing checks.
 
 ## Current source references
 

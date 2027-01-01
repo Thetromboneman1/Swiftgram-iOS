@@ -37,8 +37,9 @@ No Homebrew package was added for this fork during the environment audit. Existi
   git fetch --no-tags --filter=blob:none telegram master
   ```
 
-- `/Users/corn/.local/bin/op-codex` with access to vault `Boneman` and item `Telegram API`.
+- `~/.local/bin/op-codex` with access to vault `Boneman` and item `Telegram API`.
 - A valid Apple Development identity in the login Keychain.
+- Your Apple team ID, passed with `--team-id` or `BONEMAN_TEAM_ID`, or saved once in the ignored file `.local/team-id`.
 - An absolute signing directory outside the repository.
 - At least 80 GiB free by default. Override the doctor threshold only when the actual Bazel cache and artifact plan justifies it.
 
@@ -56,7 +57,7 @@ The committed template contains 1Password references, not secret values:
 scripts/configuration.json.tpl
 ```
 
-The build wrapper uses `/Users/corn/.local/bin/op-codex inject` to resolve these verified item fields:
+The build wrapper uses `~/.local/bin/op-codex inject` to resolve these verified item fields:
 
 - `App api_id`
 - `App api_hash`
@@ -85,15 +86,15 @@ The profile filenames are conventional; the doctor validates decoded Team ID, ap
 
 | Target | Required application identifier |
 | --- | --- |
-| Main app | `B86H3B6X8P.com.boneman.swiftgram` |
-| Share | `B86H3B6X8P.com.boneman.swiftgram.Share` |
-| Notification content | `B86H3B6X8P.com.boneman.swiftgram.NotificationContent` |
-| Notification service | `B86H3B6X8P.com.boneman.swiftgram.NotificationService` |
-| Siri intents | `B86H3B6X8P.com.boneman.swiftgram.SiriIntents` |
-| Widget | `B86H3B6X8P.com.boneman.swiftgram.Widget` |
-| Broadcast upload | `B86H3B6X8P.com.boneman.swiftgram.BroadcastUpload` |
+| Main app | `<TEAM_ID>.com.boneman.swiftgram` |
+| Share | `<TEAM_ID>.com.boneman.swiftgram.Share` |
+| Notification content | `<TEAM_ID>.com.boneman.swiftgram.NotificationContent` |
+| Notification service | `<TEAM_ID>.com.boneman.swiftgram.NotificationService` |
+| Siri intents | `<TEAM_ID>.com.boneman.swiftgram.SiriIntents` |
+| Widget | `<TEAM_ID>.com.boneman.swiftgram.Widget` |
+| Broadcast upload | `<TEAM_ID>.com.boneman.swiftgram.BroadcastUpload` |
 
-Every profile must use Team `B86H3B6X8P`, contain App Group `group.com.boneman.swiftgram`, include the target iPhone for development signing, and match an installed certificate with its private key. The main app profile also needs `aps-environment=development`. Keep exactly one matching profile per bundle identifier in the directory.
+Every profile must use your Apple team, contain App Group `group.com.boneman.swiftgram`, include the target iPhone for development signing, and match an installed certificate with its private key. The main app profile also needs `aps-environment=development`. Keep exactly one matching profile per bundle identifier in the directory.
 
 Do not commit, upload, or place this directory inside the checkout.
 

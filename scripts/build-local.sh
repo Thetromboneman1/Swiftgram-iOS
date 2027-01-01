@@ -10,8 +10,7 @@ IFS=$'\n\t'
 umask 077
 
 readonly DEFAULT_BUNDLE_ID="com.boneman.swiftgram"
-readonly DEFAULT_TEAM_ID="B86H3B6X8P"
-readonly OP_CODEX="/Users/corn/.local/bin/op-codex"
+readonly OP_CODEX="${HOME:?HOME must be set}/.local/bin/op-codex"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd -- "$script_dir/.." && pwd -P)"
@@ -33,7 +32,7 @@ Commands:
 Options:
   --signing-dir PATH  Private directory containing profiles/*.mobileprovision.
   --bundle-id ID      Bundle ID (default: com.boneman.swiftgram).
-  --team-id ID        Apple Team ID (default: B86H3B6X8P).
+  --team-id ID        Apple Team ID (default: .local/team-id).
   --device SELECTOR   CoreDevice ID, hardware UDID, or exact device name.
   --require-device    Require a connected iPhone for the doctor command.
   --host-only         Host-only doctor; skip 1Password and signing checks.
@@ -81,7 +80,7 @@ esac
 
 user_home="${HOME:?HOME must be set to an absolute user directory}"
 bundle_id="${BONEMAN_BUNDLE_ID:-$DEFAULT_BUNDLE_ID}"
-team_id="${BONEMAN_TEAM_ID:-$DEFAULT_TEAM_ID}"
+team_id="${BONEMAN_TEAM_ID:-}"
 signing_dir="${SWIFTGRAM_SIGNING_DIR:-}"
 device_selector="${SWIFTGRAM_DEVICE:-}"
 build_number="${SWIFTGRAM_BUILD_NUMBER:-$(date -u +%s)}"
@@ -164,6 +163,18 @@ case "$bundle_id" in
         die "personal builds must not use an official Telegram or Swiftgram bundle identifier" 2
         ;;
 esac
+# The signing team is private. Set it with --team-id, BONEMAN_TEAM_ID, or the
+# ignored file .local/team-id. Unsigned commands do not need it.
+if [[ -z "$team_id" ]] && [[ -f "$repo_root/.local/team-id" ]]; then
+    team_id="$(tr -d '[:space:]' < "$repo_root/.local/team-id")"
+fi
+if [[ -z "$team_id" ]]; then
+    if [[ "$command_name" == "test" || "$command_name" == "simulator" || "$host_only" -eq 1 ]]; then
+        team_id="0000000000"
+    else
+        die "Team ID is not set; use --team-id, BONEMAN_TEAM_ID, or .local/team-id" 2
+    fi
+fi
 [[ "$team_id" =~ ^[A-Z0-9]{10}$ ]] || die "Team ID must be exactly ten uppercase letters or digits" 2
 [[ "$build_number" =~ ^[1-9][0-9]*$ ]] || die "build number must be a positive integer" 2
 [[ "$test_target" =~ ^//[^[:space:]]+:[^[:space:]]+$ ]] || die "test target must be a full Bazel label" 2
